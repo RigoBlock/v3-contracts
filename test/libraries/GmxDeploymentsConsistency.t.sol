@@ -8,13 +8,7 @@ import {GMX_ROUTER, _GMX_READER, _GMX_DATA_STORE, _GMX_ROLE_STORE, _GMX_CHAINLIN
 /// @title GmxDeploymentsConsistencyTest
 /// @notice Keeps the hardcoded GMX addresses in GmxConstants.sol in lockstep with GMX's own
 ///  deployments artifact (lib/gmx-synthetics submodule, deployments/arbitrum/*.json).
-/// @dev GMX rotates contract addresses with little notice (v2.2c, ~Sep 15-16 2026, was a
-///  3-day notice announced on X while docs and main branch still pointed at the deprecated
-///  set). This test fails loudly at CI time when the submodule's deployments JSON diverges
-///  from our constants, forcing a deliberate, reviewed address update. Solidity constants
-///  cannot be generated from JSON at compile time, so this runtime check is the strongest
-///  coupling available. ReferralStorage is intentionally excluded: it predates the
-///  gmx-synthetics deployments artifact and is not listed there.
+/// @dev The pinned 2026-10-23-deployments branch supplies the v2.2.1 addresses and ABI types.
 contract GmxDeploymentsConsistencyTest is Test {
     string internal constant DEPLOYMENTS = "lib/gmx-synthetics/deployments/arbitrum/";
 

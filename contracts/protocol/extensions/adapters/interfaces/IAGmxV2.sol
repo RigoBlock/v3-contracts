@@ -62,9 +62,9 @@ interface IAGmxV2 {
     function createDecreaseOrder(IBaseOrderUtils.CreateOrderParams calldata params) external returns (bytes32 orderKey);
 
     /// @notice Updates size, price or fee of an existing pending GMX order.
-    /// @dev Matches the GMX ExchangeRouter selector exactly. Tops up the execution fee
-    ///  automatically (same on-chain formula as createOrder). Only limit-type orders are
-    ///  updatable; calling on MarketIncrease/Decrease reverts at GMX level.
+    /// @dev Keeps the adapter's original selector and forwards NoSwap as the order's invariant swap
+    ///  setting to GMX v2.2.1. Tops up the execution fee automatically (same on-chain formula as
+    ///  createOrder). Only limit-type orders are updatable; Market orders revert at GMX level.
     /// @param key The unique order key to update.
     /// @param sizeDeltaUsd New size delta in USD (GMX 10^30 precision).
     /// @param acceptablePrice New acceptable execution price.

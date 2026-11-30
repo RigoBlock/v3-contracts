@@ -148,7 +148,9 @@ The `claimableLongTokenAmount` / `claimableShortTokenAmount` values returned by 
 ```solidity
 address colToken = posInfo.position.addresses.collateralToken;
 int256 net = _computeGmxNetCollateral(posInfo);
-if (net > 0) tmp[count++] = AppTokenBalance({token: colToken, amount: net});
+if (net > 0 || (cl == 0 && cs == 0)) {
+    tmp[count++] = AppTokenBalance({token: colToken, amount: net > 0 ? net : int256(1)});
+}
 ```
 
 **Why native tokens?**
@@ -161,13 +163,12 @@ if (net > 0) tmp[count++] = AppTokenBalance({token: colToken, amount: net});
 
 ## Address Constants (Arbitrum One)
 
-All canonical GMX addresses live in `GmxConstants.sol` (updated for the GMX v2.2c
-address rotation of ~Sep 15-16 2026 — cross-check live addresses against GMX's
-`updates` branch `docs/contracts.json`, not `main`):
+All canonical GMX addresses live in `GmxConstants.sol` (updated for the GMX v2.2.1
+October 2026 deployment):
 
 ```solidity
 uint256 internal constant ARBITRUM_CHAIN_ID          = 42161;
-address internal constant _GMX_READER                = 0xfA26cBb46e2614609406de08CA1Dc7f70a684184;
+address internal constant _GMX_READER                = 0xAda708aFf0f1D784D28cd8Ff4d6D977fF9599e5D;
 address internal constant _GMX_DATA_STORE            = 0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8;
 address internal constant _GMX_REFERRAL_STORAGE      = 0xe6fab3F0c7199b0d34d7FbE83394fc0e0D06e99d;
 address internal constant _GMX_CHAINLINK_PRICE_FEED  = 0x90218fbb064b1475E4382b041Cc7ccF08AF718B0;
@@ -208,7 +209,7 @@ Both paths ensure GMX queries add negligible overhead to pools with no activity.
 
 GMX position data inherits Chainlink oracle staleness. `IGmxChainlinkPriceFeedProvider.getOraclePrice(token, "")` delegates to the configured Chainlink aggregator; no additional freshness check is applied inside `GmxLib`. Production usage should ensure Chainlink feeds are live.
 
-`GmxLib.getGmxPrice` wraps the call in a `try/catch` — if the oracle reverts (paused, feed removed, etc.) it falls back to the hardcoded Chainlink aggregator. If the fallback is also unavailable/stale, it returns a zero `Price.Props`, which causes the position to be valued at zero collateral only (fallback via `_collateralOnlyBalances`).
+`GmxLib.getGmxPrice` wraps the call in a `try/catch` — if the oracle reverts (paused, feed removed, etc.) it falls back to the hardcoded Chainlink aggregator. If the fallback is also unavailable/stale, it returns a zero `Price.Props`. The position retains its collateral-only balance, and all pool operations remain available.
 
 ### Why the fallback heartbeat is 26 hours
 
@@ -216,7 +217,7 @@ GMX position data inherits Chainlink oracle staleness. `IGmxChainlinkPriceFeedPr
 
 ### Zero-price semantics
 
-A zero index-token price must never reach GMX's PnL math: GMX's `getPositionPnlUsd` does not guard against it and would fabricate a −100% (long) or +100% (short) PnL. `_computeGmxNetCollateral` therefore checks both the collateral price and the index-token price (`GmxLib.sol`), and if either reads zero it values the position **collateral-only** — deposited collateral without unrealised PnL, price impact, or fees. Note this is deliberate: collateral could legitimately price near zero in a total collapse, and collateral-only is the conservative treatment in both cases.
+A zero index-token price must never reach GMX's PnL math: GMX's `getPositionPnlUsd` does not guard against it and would fabricate a −100% (long) or +100% (short) PnL. `_computeGmxNetCollateral` therefore checks both the collateral price and the index-token price (`GmxLib.sol`). If either reads zero, PnL is unknowable—not zero—and the position retains its **collateral-only** balance. Mint, burn, purge, and NAV updates continue normally.
 
 ### Checks deliberately not performed
 
@@ -225,34 +226,17 @@ The following are intentionally omitted; please do not report them:
 - **`updatedAt` in the future** (`updatedAt > block.timestamp`): would require a Chainlink aggregator stamping rounds with a future timestamp. That is a catastrophic feed failure, i.e. third-party oracle misbehaviour, which is out of scope of the bug bounty program. No gas is spent guarding it.
 - **Per-feed heartbeat bounds**: the single 26h constant covers all rows; a per-feed bound packed into the `uint168` would add lookup cost for no security gain (see margin argument above).
 
-> **NAV impact of fallback:** `_collateralOnlyBalances` reports the raw deposited collateral, ignoring unrealised PnL, price impact, and fees. During an oracle or Reader outage this can **overstate** NAV for positions with negative PnL/fees. The alternative — reverting `EApps.getAppTokenBalances` — would halt deposits, withdrawals, and NAV updates for the entire outage, which is considered worse than a temporary, bounded overstatement. This trade-off is recorded as an acknowledged Info finding in `docs/gmx/security.md`. The ABI types used to decode Reader output are imported from the pinned `lib/gmx-synthetics` submodule, so hand-copied decode drift cannot silently trigger this fallback.
+> **NAV impact of fallback:** `_collateralOnlyBalances` ignores unrealised PnL, price impact, and fees, so it can overstate or underestimate the true position value during an oracle or Reader outage. This is an accepted availability trade-off, not a pool-wide DoS: mint, burn, purge, and NAV updates continue. The app cannot be purged while an open position reports collateral or the dust sentinel. Changed v2.2.1 Reader ABI types are imported from the pinned `2026-10-23-deployments` submodule.
 
-## Negative Net Position Value
+## Negative and Zero Net Position Value
 
-`_computeGmxNetCollateral` returns `int256`. It may produce a negative result when the sum of estimated fees (`totalCostAmount`) exceeds the remaining collateral. `_appendGmxPosBalances` floors this to zero:
-
-```solidity
-int256 net = _computeGmxNetCollateral(posInfo);
-if (net > 0) { /* include in NAV */ }
-// if net <= 0: silently skipped — zero contribution
-```
-
-**Why this is correct:**
-
-GMX has automatic liquidation and ADL (auto-deleveraging) mechanics that kick in before a position's collateral drops to zero. Before the net value can realistically go negative:
-
-1. The position breaches the minimum collateral ratio → GMX marks it for liquidation.
-2. A keeper calls `liquidatePosition` → remaining collateral (minus liquidation fee) is returned to the pool.
-3. The pool receives back whatever collateral survived. It cannot owe GMX anything beyond what was deposited.
-
-When `_computeGmxNetCollateral` returns a negative number, it means:
-
-- Our fee estimate is conservative and overshoots actual fees, **or**
-- The position is already in the liquidation queue (keepers will execute shortly)
-
-In both cases, reporting **zero** is the correct NAV contribution — not a negative one. The `AppTokenBalance.amount` field is `int256` (capable of expressing negative values), but GmxLib deliberately does not use that capability for position values.
-
-**Note on `AppTokenBalance.amount` being `int256`:** This signed type exists because the broader NAV infrastructure uses `convertBatchTokenAmounts` which accepts signed amounts (supporting the virtual supply cross-chain model). A negative wallet balance is semantically meaningful there; a negative GMX position value is not.
+`_computeGmxNetCollateral` returns `int256`. Negative or zero net values do not add an uncertain
+liability; instead, the position reports one wei when it has no claimable funding entries. The
+non-empty balance prevents `purgeInactiveTokensAndApps` from dropping the GMX app while the position
+remains open, so recovery or liquidation proceeds remain visible. Unvested claimable collateral uses
+the same dust-sentinel protection until it vests, and premature claims do not remove its storage key.
+A separate one-wei native-ETH entry is appended whenever any GMX balance exists, preventing native
+ETH from being pruned during GMX exposure and allowing it to be pruned after all exposure ends.
 
 ## Collateral Token Tracking Design
 

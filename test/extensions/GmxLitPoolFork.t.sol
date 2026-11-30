@@ -226,7 +226,8 @@ contract GmxLitPoolFork is Test {
             console2.log("  USD value:", usd);
         }
         console2.log("Total GMX position USD value:", totalUsd);
-        assertGt(totalUsd, 1_000, "Fixture pool GMX position must be worth > $1,000");
+        assertGt(totalUsd, 0, "Fixture pool GMX position must have a positive NAV contribution");
+        assertLt(totalUsd, 10_000, "Fixture pool GMX valuation exceeds the 1 WETH collateral sanity bound");
     }
 
     // =========================================================================

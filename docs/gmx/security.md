@@ -57,7 +57,7 @@ All GMX-related storage writes happen through either `AGmxV2` (owner-only adapte
   - `params.addresses.initialCollateralToken` from the order struct (validated by GMX as a market token at execution time, and the market's `indexToken` must be priced before the order is accepted)
   - `pnlToken` derived from `GmxAdapterLib.getPnlToken(market, isLong)`, which reads the real GMX `Market.Props`
   - tokens passed by the pool owner to `claimFundingFees` / `claimCollateral` (owner-provided arrays)
-- `_trackToken` rejects `address(0)` and `StorageLib.activeTokensSet().addUnique` rejects any token that does not have a price feed, so a non-token address cannot be registered for NAV.
+- `_trackToken(address(0))` runs at increase-order admission so native ETH from keeper-created liquidation/ADL unwraps is visible to NAV. Other tokens still require a pool price feed through `StorageLib.activeTokensSet().addUnique`.
 - `_trackMarket(market)` stores only market addresses coming from the order struct or from GMX callback event data.
 - The 32-position limit in `GmxAdapterLib.assertPositionLimitNotReached` bounds the number of distinct position keys.
 
@@ -184,7 +184,7 @@ The adapter does not add extra delay; it passes the call through directly. Front
 
 ### 2. claimCollateral Reverts on Zero Claimable
 
-The deployed GMX `ExchangeRouter` (at `0x7dE39FF2e232A2203196788d37e234cF8F1b83f1` since the v2.2c rotation of ~Sep 15-16 2026) has an arithmetic underflow panic when `claimableAmount = 0`. Callers must verify collateral is available before calling `claimCollateral`. The adapter does not add a pre-flight check because:
+The deployed GMX `ExchangeRouter` has historically had an arithmetic underflow panic when `claimableAmount = 0`. Callers must verify collateral is available before calling `claimCollateral`. The adapter does not add a pre-flight check because:
 
 - On-chain read cost would be wasted if claimable > 0 (the common path)
 - The revert from ExchangeRouter is sufficient to surface the condition
@@ -249,7 +249,7 @@ Returning stale Chainlink prices is intentionally accepted rather than zeroing P
 
 The `EGmxCallback` extension automatically tracks price-impact rebate collateral and accrued funding fees on fully-closed markets, so both value classes are reflected in NAV as soon as the relevant GMX execution events occur. The pool owner still calls `claimCollateral` / `claimFundingFees` to recover the assets, but NAV accounting no longer depends on those manual claims.
 
-**Reader/oracle failures** are handled with graceful fallbacks (`try/catch` on Reader calls; zero-price guard in `_computeGmxNetCollateral`; collateral-only fallback if `getAccountPositionInfoList` reverts). Reverting every NAV-sensitive operation during a dependency outage would be a worse outcome, so the design accepts temporarily less accurate pricing rather than a full protocol halt. All GMX ABI types are imported from the pinned `lib/gmx-synthetics` submodule, so the decoder cannot silently drift from the deployed contracts as long as the address constants in `GmxConstants.sol` are bumped in lockstep with the submodule pin.
+**Reader/oracle failures** are handled with graceful fallbacks (`try/catch` on Reader calls; zero-price guard in `_computeGmxNetCollateral`; collateral-only balances if `getAccountPositionInfoList` reverts). Collateral-only is an approximation, not a claim that the index token is worthless. Mint, burn, purge, and NAV updates remain available: there is no GMX-specific NAV lock or pool-level DoS when a feed fails. Changed v2.2.1 ABI types are imported from the pinned `2026-10-23-deployments` submodule.
 
 ---
 
@@ -306,13 +306,19 @@ The following findings were raised by an audit-agent review of `GmxLib.sol`.
 - **Status:** Fixed.
 - **Fix:** The subtraction is now saturated at zero (`block.timestamp > maturityTime ? ... : 0`), so an increased divisor is treated as "not yet vested" instead of reverting. The full claimable-collateral math still mirrors GMX's own `claimCollateral` logic for the vested case.
 
-### 5. Collateral-only fallback can overstate NAV during oracle/reader failures
+### 5. Collateral-only fallback approximates NAV during oracle/reader failures
 
-- **Severity:** Info
+- **Severity:** Informational / documented trade-off.
 - **Contracts:** `contracts/protocol/libraries/GmxLib.sol`, `contracts/protocol/types/GmxFallback.sol`
-- **Description:** If `getAccountPositionInfoList` reverts or the collateral token price is zero, `_computeGmxNetCollateral` and `_fetchPositionInfos` fall back to the raw `collateralAmount`, ignoring negative PnL, price impact, and fees.
-- **Status:** Acknowledged / by design.
-- **Rationale:** This fallback is intentionally conservative: it reports the highest plausible on-chain collateral rather than zero or a reverted NAV. Reverting all NAV-dependent operations (deposits, withdrawals, NAV updates) during a transient oracle or Reader outage would be a worse outcome than a temporary, bounded overstatement. The fallback is documented in `docs/gmx/nav-accounting.md`. The silent-misfire vector that motivated this patch — hand-copied ABI drift between the decoder and the deployed contracts — is eliminated because all GMX ABI types are now imported directly from the pinned `lib/gmx-synthetics` submodule; the constants in `GmxConstants.sol` must be bumped in lockstep with the submodule pin.
+- **Description:** If `getAccountPositionInfoList` reverts or a required price is zero, unrealized PnL, price impact, and fees cannot be computed. The integration ignores those components and reports collateral only. This can overstate or underestimate true NAV temporarily.
+- **Status:** Accepted and explicitly documented; pool operations are not blocked.
+- **Rationale:** A broken feed means the current PnL is unknown, not that the position is worthless or that its collateral has disappeared. The protocol chooses availability plus a collateral-only approximation over a pool-wide DoS. Expected triggers include a reverting GMX provider, an unmapped fallback feed, a fallback answer older than the 26-hour bound, or a Reader failure. Negative or zero net positions report a one-wei sentinel only when no funding balance keeps the app active; no uncertain liability is added. The v2.2.1 ABI is imported from the pinned `2026-10-23-deployments` submodule.
+
+### 6. External report dispositions and expected behavior
+
+- **Native liquidation/ADL payouts (low, fixed):** GMX can return the pool's residual collateral as native ETH after a keeper-created liquidation or ADL. The receiver is the pool, not the operator EOA. `address(0)` is activated at order admission and appended as a one-wei sentinel whenever GMX reports any exposure, so neither settlement nor a subsequent purge can make this residual balance invisible to NAV. This was a real tracking omission, not a GMX-upgrade artifact.
+- **Unvested claimable collateral (low, fixed):** GMX price-impact rebates on closes vest over a five-day delay. While unvested, the pool owns the rebate but its adjusted claimable amount is zero. Previously, a purge in that window could drop the GMX app and hide the later-matured rebate. A one-wei sentinel now keeps the app active, and premature claims cannot remove the key. The new report describing a “matured rebate capture” at SmartPool 4.4.7 is a **duplicate** of this earlier unvested-collateral finding, not an independent issue. The PoC figures are hypothetical and do not demonstrate an actual attack or realistic loss.
+- **Dead-feed valuation (documented behavior):** reports that merely restate the collateral-only approximation above are not new vulnerabilities. Zero PnL would assert that the position has no profit or loss; unknown PnL means current prices needed to calculate it are unavailable. The implementation ignores the unknown components temporarily, then recomputes actual PnL after the feed recovers. Any assessment must consider this documented availability trade-off, realistic value at risk, and the absence of a feed-manipulation requirement; hypothetical inflated PoC amounts alone do not establish severity.
 
 ## Audit Notes
 

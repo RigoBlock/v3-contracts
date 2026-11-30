@@ -24,7 +24,7 @@ library ForkBlocks {
     ///      pin follows routine bumps like every other chain.
     uint256 internal constant UNICHAIN_BLOCK = 59_500_000;
 
-    /// @notice Arbitrum One block number for fork tests (GMX v2 adapter tests, 2026-10).
+    /// @notice Arbitrum One block number for fork tests (GMX v2.2.1 adapter tests, 2026-11-30).
     /// @dev Any recent block works: every GMX fork test creates its own fixture pool and
     ///      positions at this block (no test asserts on live third-party state). The value is
     ///      pinned only for CI fork-cache stability and archive availability on the CI RPC.
@@ -33,16 +33,14 @@ library ForkBlocks {
     ///      synthetic token listed after this block is added to the fallback table.
     /// @dev Pinned after the Universal Router 2.1.2 deployment (block 506_233_838, 2026-09-17)
     ///      so adapter fork tests can execute against the live 2.1.2 router.
-    uint256 internal constant ARB_BLOCK = 516_100_000;
+    uint256 internal constant ARB_BLOCK = 528_830_000;
 
     /// @notice HyperEVM block number for fork tests (2026-10, ~48.9M)
     uint256 internal constant HYPEREVM_BLOCK = 48_900_000;
 
-    /// @notice LighterEVM devnet block number for fork tests (2026-11-16, post devnet-1.2.0 reset,
-    ///      tip ~397k). Pinned ~2h below latest for RPC/archive stability on a 1-second-block
-    ///      devnet; the pin ages quickly and must be bumped at every branch creation like the
-    ///      other pins. Devnet state can be wiped entirely — after a wipe, bump to a block from
-    ///      after Lighter's redeploy (see docs/lighter/INTEGRATION.md "Devnet-reset hazard").
-    ///      The Lighter fork tests fail loudly while LIGHTER_DEVNET_RPC_URL is unset.
-    uint256 internal constant LIGHTER_BLOCK = 390_000;
+    /// @notice LighterEVM devnet block number for fork tests (2026-11-30, post devnet-1.3.0 reset).
+    ///      Devnet state can be wiped entirely — after a wipe, bump to a block from after Lighter's
+    ///      redeploy (see docs/lighter/INTEGRATION.md "Devnet-reset hazard"). The Lighter fork
+    ///      tests fail loudly while LIGHTER_DEVNET_RPC_URL is unset.
+    uint256 internal constant LIGHTER_BLOCK = 580_000;
 }

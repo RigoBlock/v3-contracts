@@ -203,14 +203,20 @@ a feedless token in any of them is a hard revert, not a silent exclusion.
 | ----------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------- |
 | Collateral                          | Pool wallet → GMX OrderVault / DataStore position | Order execution (decrease/liquidation/ADL); `claimCollateral` for withheld rebates | Yes                               |
 | PnL token (directional)             | Unrealized inside the GMX position                | Keeper-driven closes and liquidations send it to the pool wallet directly          | **No** — pre-tracked at admission |
+| Native ETH                          | WETH collateral in the GMX position               | Keeper-created liquidation/ADL orders unwrap the WETH payout                       | **No** — pre-tracked at admission |
 | Funding tokens (both market tokens) | GMX DataStore `CLAIMABLE_FUNDING_AMOUNT` bucket   | Only via `claimFundingFees`, which calls `_trackToken` BEFORE transferring         | Yes (claim)                       |
 | IndexToken                          | Never held                                        | Never transferred; priced by GMX's provider for position valuation only            | n/a                               |
 
 **Ungated paths must be pre-tracked.** The PnL token can arrive WITHOUT any
 adapter call (keeper-driven closes/liquidations), which is why
-`createIncreaseOrder` tracks it at admission. If it arrived untracked, there
-would be a window where the wallet balance is invisible to NAV and minters
-could dilute existing holders.
+`createIncreaseOrder` tracks it at admission, alongside `address(0)` for native liquidation/ADL
+unwraps. `EGmxCallback.afterOrderExecution` records claimable-collateral keys and markets, while
+`receive()` only accepts native currency: neither activates native ETH in the pool's active-token
+set. In addition, `GmxLib` appends a one-wei native-ETH balance whenever any GMX position, order,
+or claimable balance exists, so `purgeInactiveTokensAndApps` cannot remove native ETH during GMX
+exposure; it can prune naturally after all exposure is gone. If either arrived untracked, there
+would be a window where the wallet balance is invisible to NAV and minters could dilute existing
+holders.
 
 **Pre-claim funding is valued independently of tracking.** Claimable funding
 appears in NAV via the `GMX_V2_POSITIONS` app-balance read (`GmxLib`), which
@@ -219,9 +225,9 @@ claim time (`_trackToken`) and at NAV time once the token is in the wallet.
 
 ### Upgrade Protocol
 
-GMX has shipped breaking changes without notice — the v2.2c router rotation
-required an adapter migration (`assertRouterAuthorized` exists precisely
-because the ExchangeRouter can lose the CONTROLLER role). A future GMX version
+GMX has shipped breaking changes without notice — the v2.2c and v2.2.1 router rotations
+required adapter migrations (`assertRouterAuthorized` exists precisely because the ExchangeRouter
+can lose the CONTROLLER role). A future GMX version
 could introduce a NEW token-arrival path (e.g. auto-transferring funding to the
 position holder on close). Any adapter change following a GMX upgrade MUST
 re-verify every arrival path in the table above against the new GMX version,

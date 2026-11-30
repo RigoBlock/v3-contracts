@@ -28,6 +28,7 @@ import {ISmartPoolState} from "../../contracts/protocol/interfaces/v4/pool/ISmar
 import {ISmartPoolActions} from "../../contracts/protocol/interfaces/v4/pool/ISmartPoolActions.sol";
 import {IERC20} from "../../contracts/protocol/interfaces/IERC20.sol";
 import {IAGmxV2} from "../../contracts/protocol/extensions/adapters/interfaces/IAGmxV2.sol";
+import {IAUniswap} from "../../contracts/protocol/extensions/adapters/interfaces/IAUniswap.sol";
 import {IEApps} from "../../contracts/protocol/extensions/adapters/interfaces/IEApps.sol";
 import {IEGmxCallback} from "../../contracts/protocol/extensions/adapters/interfaces/IEGmxCallback.sol";
 import {EventUtils} from "gmx-synthetics/event/EventUtils.sol";
@@ -731,9 +732,12 @@ contract AGmxV2ForkTest is Test {
         for (uint256 i; i < appBalances.length; ++i) {
             if (uint256(appBalances[i].appType) == uint256(Applications.GMX_V2_POSITIONS)) {
                 found = true;
-                // Pending increase order: 2 balance entries — collateral + execution fee (WETH).
-                // Both are non-zero because setUp sets vm.txGasPrice(1 gwei).
-                assertEq(appBalances[i].balances.length, 2, "pending order must have collateral + fee entries");
+                // Pending increase order: collateral + execution fee + native sentinel.
+                assertEq(
+                    appBalances[i].balances.length,
+                    3,
+                    "pending order must have collateral + fee + native sentinel"
+                );
                 // First entry: collateral
                 assertEq(appBalances[i].balances[0].token, ARB_WETH, "pending order collateral token must be WETH");
                 assertGt(appBalances[i].balances[0].amount, 0, "pending order collateral must be positive");
@@ -1509,7 +1513,7 @@ contract AGmxV2ForkTest is Test {
     ///  because oracle provider registrations are keyed by the oracle address and GMX
     ///  rotations (e.g. v2.2c, ~Sep 2026) deploy a new Oracle alongside new handlers.
     function _gmxOracle() private view returns (address) {
-        return address(OrderHandler(payable(address(ExchangeRouter(GMX_ROUTER).orderHandler()))).oracle());
+        return address(OrderHandler(payable(address(GMX_ROUTER.orderHandler()))).oracle());
     }
 
     /// @dev Returns a GMX CONTROLLER address from the RoleStore.
@@ -1626,7 +1630,7 @@ contract AGmxV2ForkTest is Test {
 
         // Resolve the handler address before the prank — vm.prank is consumed by the
         // first external call, so orderHandler() must not be that call.
-        OrderHandler handler = OrderHandler(payable(address(ExchangeRouter(GMX_ROUTER).orderHandler())));
+        OrderHandler handler = OrderHandler(payable(address(GMX_ROUTER.orderHandler())));
         vm.prank(keeper);
         handler.executeOrder(orderKey, OracleUtils.SetPricesParams({tokens: tokens, providers: providers, data: data}));
     }
@@ -1690,7 +1694,7 @@ contract AGmxV2ForkTest is Test {
             );
         }
 
-        OrderHandler handler = OrderHandler(payable(address(ExchangeRouter(GMX_ROUTER).orderHandler())));
+        OrderHandler handler = OrderHandler(payable(address(GMX_ROUTER.orderHandler())));
         vm.prank(keeper);
         handler.executeOrder(orderKey, OracleUtils.SetPricesParams({tokens: tokens, providers: providers, data: data}));
     }
@@ -1811,6 +1815,55 @@ contract AGmxV2ForkTest is Test {
             }
         }
         assertTrue(found, "GMX app must appear in result after execution");
+    }
+
+    /// @notice Native ETH remains active after a purge while the pool has GMX exposure.
+    function test_NativeToken_RemainsActiveAfterPurge() public {
+        vm.prank(poolOwner);
+        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        _executeOrder(orderKey, GMX_ETH_USD_MARKET);
+
+        uint256 gmxFlag = 1 << uint256(Applications.GMX_V2_POSITIONS);
+        ExternalApp[] memory apps = IEApps(pool).getAppTokenBalances(gmxFlag);
+        bool foundSentinel;
+        for (uint256 i; i < apps.length; ++i) {
+            for (uint256 j; j < apps[i].balances.length; ++j) {
+                if (apps[i].balances[j].token == address(0)) {
+                    assertEq(apps[i].balances[j].amount, 1, "native sentinel must be exactly one wei");
+                    foundSentinel = true;
+                }
+            }
+        }
+        assertTrue(foundSentinel, "native sentinel must be present during GMX exposure");
+
+        vm.prank(poolOwner);
+        ISmartPoolOwnerActions(pool).purgeInactiveTokensAndApps();
+
+        ISmartPoolState.ActiveTokens memory active = ISmartPoolState(pool).getActiveTokens();
+        bool foundNative;
+        for (uint256 i; i < active.activeTokens.length; ++i) {
+            if (active.activeTokens[i] == address(0)) {
+                foundNative = true;
+                break;
+            }
+        }
+        assertTrue(foundNative, "native ETH must remain active during GMX exposure");
+    }
+
+    /// @notice Native ETH can be pruned again after all GMX exposure is gone.
+    function test_NativeToken_PrunesAfterAllGmxExposureEnds() public {
+        vm.startPrank(poolOwner);
+        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        vm.warp(block.timestamp + 301);
+        IAGmxV2(pool).cancelOrder(orderKey);
+        IAUniswap(pool).wrapETH(pool.balance);
+        ISmartPoolOwnerActions(pool).purgeInactiveTokensAndApps();
+        vm.stopPrank();
+
+        ISmartPoolState.ActiveTokens memory active = ISmartPoolState(pool).getActiveTokens();
+        for (uint256 i; i < active.activeTokens.length; ++i) {
+            assertNotEq(active.activeTokens[i], address(0), "native ETH must prune after all GMX exposure ends");
+        }
     }
 
     /// @notice After keeper execution of a USDC-collateral short, EApps must return a
@@ -1934,11 +1987,7 @@ contract AGmxV2ForkTest is Test {
         ISmartPoolActions(pool).updateUnitaryValue();
         uint256 navPending = ISmartPoolState(pool).getPoolTokens().unitaryValue;
 
-        assertEq(
-            navPending,
-            navBefore,
-            "NAV must be fully stable during pending (collateral + execution fee both tracked)"
-        );
+        assertApproxEqAbs(navPending, navBefore, 2, "NAV must be stable within the native sentinel's rounding effect");
 
         // Execute the order so EApps can value the resulting position.
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
@@ -2242,9 +2291,8 @@ contract AGmxV2ForkTest is Test {
         assertTrue(apps.length >= 0, "call must complete without reverting");
     }
 
-    /// @notice When Reader.getAccountPositionInfoList reverts, GmxLib falls back to
-    ///  _collateralOnlyBalances — returning raw collateral amounts.
-    function test_GmxLib_GetPositionInfoList_ReaderReverts_FallsBackToCollateralOnly() public {
+    /// @notice Unpriceable positions use collateral-only balances without blocking pool operations.
+    function test_GmxLib_GetPositionInfoList_ReaderReverts_UsesCollateralOnlyWithoutLocking() public {
         // Open and execute a position so there is a real Position.Props on-chain.
         vm.prank(poolOwner);
         bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
@@ -2252,17 +2300,20 @@ contract AGmxV2ForkTest is Test {
 
         uint256 gmxFlag = 1 << uint256(Applications.GMX_V2_POSITIONS);
 
-        // Mock getAccountPositionInfoList to revert — forces the catch → _collateralOnlyBalances.
+        // Mock getAccountPositionInfoList to revert — forces the dust-valued fallback.
         vm.mockCallRevert(
             GMX_READER,
             abi.encodeWithSelector(Reader.getAccountPositionInfoList.selector),
             abi.encodeWithSignature("Error(string)", "info list unavailable")
         );
 
-        ExternalApp[] memory apps = IEApps(pool).getAppTokenBalances(gmxFlag);
+        ExternalApp[] memory unpriceableApps = IEApps(pool).getAppTokenBalances(gmxFlag);
+        assertGt(unpriceableApps.length, 0, "collateral-only fallback must not revert");
+
+        ISmartPoolActions(pool).updateUnitaryValue();
         vm.clearMockedCalls();
 
-        // _collateralOnlyBalances returns the raw collateralAmount for each position.
+        ExternalApp[] memory apps = IEApps(pool).getAppTokenBalances(gmxFlag);
         bool found;
         for (uint256 i; i < apps.length; ++i) {
             if (uint256(apps[i].appType) == uint256(Applications.GMX_V2_POSITIONS)) {
@@ -2273,7 +2324,7 @@ contract AGmxV2ForkTest is Test {
                 break;
             }
         }
-        assertTrue(found, "GMX_V2_POSITIONS app must be present in fallback mode");
+        assertTrue(found, "GMX_V2_POSITIONS app must be present after pricing recovers");
     }
 
     /// @notice Regression test for the ABI-drift NAV bug: with TWO simultaneously open
@@ -2718,7 +2769,7 @@ contract AGmxV2ForkTest is Test {
         for (uint256 i = 0; i < apps.length; i++) {
             if (uint256(apps[i].appType) == uint256(Applications.GMX_V2_POSITIONS)) {
                 found = true;
-                assertEq(apps[i].balances.length, 1);
+                assertEq(apps[i].balances.length, 2);
                 assertEq(apps[i].balances[0].token, mkt.longToken);
                 assertEq(apps[i].balances[0].amount, int256(fundingAmount));
             }
@@ -3312,7 +3363,7 @@ contract GmxTestPoolNavSafetyForkTest is Test {
                 market: market,
                 timeKey: timeKey
             });
-            uint256 amount = GmxClaimableHelpers.getClaimableCollateralAmount(key, info, TEST_POOL);
+            uint256 amount = GmxClaimableHelpers.getClaimableCollateralAmount(key, info, TEST_POOL).amount;
             nonZeroTokens += _assertFedAndValued(token, amount);
             totalClaimableUsd18 += _usd18(token, amount);
         }

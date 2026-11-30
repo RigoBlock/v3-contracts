@@ -55,6 +55,14 @@ contract AGmxV2UnitProxy {
         feedlessTokens[token] = feedless;
     }
 
+    function activeTokenPosition(address token) external view returns (uint256) {
+        return StorageLib.activeTokensSet().positions[token];
+    }
+
+    function claimableCollateralKeyPosition(bytes32 key) external view returns (uint256) {
+        return GmxCallbackLib.gmxCallbackData().claimableCollateralKeys.positions[key];
+    }
+
     function exec(bytes calldata data) external payable returns (bytes memory) {
         (bool ok, bytes memory res) = adapter.delegatecall(data);
         if (!ok) {
@@ -159,6 +167,38 @@ contract AGmxV2UnitTest is Test {
         emit IEGmxCallback.ClaimableCollateralRemoved(amountKey);
 
         proxy.exec(abi.encodeWithSelector(IAGmxV2.claimCollateral.selector, markets, tokens, timeKeys, address(this)));
+    }
+
+    /// @notice A premature claim cannot discard collateral that is still unvested.
+    function test_ClaimCollateral_UnvestedKeyRetained() public {
+        uint256 timeKey = 1;
+        _mockRouterAuthorized();
+        bytes32 amountKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_AMOUNT_KEY, market, token, timeKey, address(proxy))
+        );
+        _setClaimableCollateralKey(amountKey);
+
+        vm.mockCall(_GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector), abi.encode(uint256(0)));
+        vm.mockCall(
+            _GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, amountKey),
+            abi.encode(uint256(100))
+        );
+
+        address[] memory markets = new address[](1);
+        markets[0] = market;
+        address[] memory tokens = new address[](1);
+        tokens[0] = token;
+        uint256[] memory timeKeys = new uint256[](1);
+        timeKeys[0] = timeKey;
+        vm.mockCall(
+            address(GMX_ROUTER),
+            abi.encodeWithSelector(ExchangeRouter.claimCollateral.selector, markets, tokens, timeKeys, address(proxy)),
+            abi.encode(new uint256[](1))
+        );
+
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.claimCollateral.selector, markets, tokens, timeKeys, address(this)));
+        assertEq(proxy.claimableCollateralKeyPosition(amountKey), 1);
     }
 
     function _setTrackedMarket(address _market) internal {
@@ -361,8 +401,8 @@ contract AGmxV2UnitTest is Test {
 
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
 
-        // Succeeds without reverting.
         proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        assertGt(proxy.activeTokenPosition(address(0)), 0, "native payout token must be NAV-tracked");
     }
 
     /// @notice LIT/USD is priced via the hardcoded fallback feed. When that feed is past

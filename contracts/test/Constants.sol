@@ -178,16 +178,16 @@ library Constants {
     /// @notice Uniswap Universal Router is not deployed on HyperEVM. This sentinel is checked by the Hyperliquid fixture.
     address internal constant HYPER_UNIVERSAL_ROUTER = address(0);
 
-    /// @notice GMX v2 ExchangeRouter on Arbitrum (v2.2c rotation, ~Sep 15-16 2026).
-    address internal constant ARB_GMX_EXCHANGE_ROUTER = 0x7dE39FF2e232A2203196788d37e234cF8F1b83f1;
+    /// @notice GMX v2.2.1 ExchangeRouter on Arbitrum (October 2026 deployment).
+    address internal constant ARB_GMX_EXCHANGE_ROUTER = 0x6776c2b52179BC737193DE3bc75262681006AA27;
 
     /// @notice GMX v2 DataStore on Arbitrum.
     address internal constant ARB_GMX_DATA_STORE = 0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8;
 
-    /// @notice GMX v2 Reader on Arbitrum (v2.2c rotation, ~Sep 15-16 2026).
-    address internal constant ARB_GMX_READER = 0xfA26cBb46e2614609406de08CA1Dc7f70a684184;
+    /// @notice GMX v2.2.1 Reader on Arbitrum (October 2026 deployment).
+    address internal constant ARB_GMX_READER = 0xAda708aFf0f1D784D28cd8Ff4d6D977fF9599e5D;
 
-    /// @notice GMX v2 Chainlink price feed provider on Arbitrum (v2.2c rotation, ~Sep 15-16 2026).
+    /// @notice GMX Chainlink price feed provider on Arbitrum (unchanged by the v2.2.1 rotation).
     address internal constant ARB_GMX_CHAINLINK_PRICE_FEED = 0x90218fbb064b1475E4382b041Cc7ccF08AF718B0;
 
     /// @notice GMX v2 referral storage on Arbitrum (gmx-contracts ReferralStorage).
@@ -241,8 +241,8 @@ library Constants {
     /// @notice Wrapped HYPE on HyperEVM (canonical system contract).
     address internal constant HYPER_WHYPE = 0x5555555555555555555555555555555555555555;
 
-    /// @notice USDC on LighterEVM (protocol-linked representation, devnet address).
-    address internal constant LIGHTER_USDC = 0xf2A5728d366c6d0f764Af612cD47F3608E2B4d5B;
+    /// @notice Bridged USDC (wUSDC) on LighterEVM devnet 1.3.0.
+    address internal constant LIGHTER_USDC = 0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a;
 
     /// @notice Uniswap V4 is not deployed on LighterEVM. Checked by the Lighter fixture,
     ///  mirroring the HyperEVM sentinels above.

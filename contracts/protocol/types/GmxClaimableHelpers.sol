@@ -7,6 +7,11 @@ import {DataStore} from "gmx-synthetics/data/DataStore.sol";
 import {GmxCallbackLib} from "../libraries/GmxCallbackLib.sol";
 
 library GmxClaimableHelpers {
+    struct ClaimableCollateralStatus {
+        uint256 amount;
+        bool hasPending;
+    }
+
     function getClaimableFundingAmount(address market, address token, address account) internal view returns (uint256) {
         return
             DataStore(_GMX_DATA_STORE).getUint(
@@ -18,10 +23,10 @@ library GmxClaimableHelpers {
         bytes32 amountKey,
         GmxCallbackLib.ClaimableCollateralInfo memory info,
         address account
-    ) internal view returns (uint256 claimableAmount_) {
+    ) internal view returns (ClaimableCollateralStatus memory status) {
         DataStore ds = DataStore(_GMX_DATA_STORE);
         uint256 amount = ds.getUint(amountKey);
-        if (amount == 0) return 0;
+        if (amount == 0) return status;
 
         bytes32 factorTimeKey = keccak256(
             abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_FACTOR_KEY, info.market, info.token, info.timeKey)
@@ -62,6 +67,7 @@ library GmxClaimableHelpers {
 
         uint256 adjusted = (amount * factor) / _FLOAT_PRECISION;
         uint256 claimed = ds.getUint(claimedKey);
-        claimableAmount_ = adjusted > claimed ? adjusted - claimed : 0;
+        status.hasPending = claimed < amount;
+        status.amount = adjusted > claimed ? adjusted - claimed : 0;
     }
 }

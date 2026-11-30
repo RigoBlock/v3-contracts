@@ -20,6 +20,7 @@ import {IBaseOrderUtils} from "gmx-synthetics/order/IBaseOrderUtils.sol";
 import {BaseOrderHandler} from "gmx-synthetics/exchange/BaseOrderHandler.sol";
 import {GmxCallbackLib} from "../../libraries/GmxCallbackLib.sol";
 import {GmxAdapterLib} from "../../libraries/GmxAdapterLib.sol";
+import {GmxClaimableHelpers} from "../../types/GmxClaimableHelpers.sol";
 
 /// @title AGmxV2 - Facilitates smart pool interaction with the GMX v2 DEX.
 /// @custom:security-contact security@rigoblock.com
@@ -81,6 +82,7 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
         );
 
         _trackToken(params.addresses.initialCollateralToken);
+        _trackToken(address(0));
 
         // Track the PnL token so keeper-driven closes/liquidations remain visible to NAV.
         address pnlToken = params.isLong ? longToken : shortToken;
@@ -237,6 +239,7 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
             triggerPrice,
             minOutputAmount,
             validFromTime,
+            Order.DecreasePositionSwapType.NoSwap,
             autoCancel
         );
     }
@@ -302,10 +305,13 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
                     address(this)
                 )
             );
-            if (
-                callbackData.claimableCollateralKeys.contains(amountKey) &&
-                GmxAdapterLib.claimableCollateralAmount(amountKey, address(this)) == 0
-            ) {
+            GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers
+                .getClaimableCollateralAmount(
+                    amountKey,
+                    callbackData.claimableCollateralInfo[amountKey],
+                    address(this)
+                );
+            if (callbackData.claimableCollateralKeys.contains(amountKey) && !status.hasPending) {
                 GmxCallbackLib.removeClaimableCollateralKey(amountKey);
                 emit IEGmxCallback.ClaimableCollateralRemoved(amountKey);
             }
@@ -313,13 +319,9 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
     }
 
     /// @dev Adds `token` to the pool's active-tokens set for NAV visibility. Called at order-create
-    ///  time because keeper settlement does not invoke the adapter. Guard address(0) because GMX
-    ///  always uses WETH, not the native sentinel.
+    ///  time because keeper settlement does not invoke the adapter. Native ETH is tracked explicitly
+    ///  because keeper-created liquidation and ADL orders unwrap WETH payouts.
     function _trackToken(address token) private {
-        if (token == address(0)) {
-            return;
-        }
-
         StorageLib.activeTokensSet().addUnique(IEOracle(address(this)), token, StorageLib.pool().baseToken);
     }
 
