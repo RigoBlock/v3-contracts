@@ -250,6 +250,9 @@ library GmxLib {
         if (n == 0) return (balances, false);
 
         AppTokenBalance[] memory tmp = new AppTokenBalance[](n * 2);
+        address[] memory markets = new address[](n);
+        Market.Props[] memory marketStructs = new Market.Props[](n);
+        uint256 marketCount;
         uint256 count;
 
         for (uint256 i; i < n; ++i) {
@@ -268,7 +271,14 @@ library GmxLib {
                 tmp[count++] = AppTokenBalance({token: WRAPPED_NATIVE, amount: fee.toInt256()});
             }
 
-            if (_orderUsesWrappedNative(orders[i].order)) trackNative = true;
+            (bool shouldTrackNative, uint256 newMarketCount) = _orderUsesWrappedNative(
+                orders[i].order,
+                markets,
+                marketStructs,
+                marketCount
+            );
+            marketCount = newMarketCount;
+            if (shouldTrackNative) trackNative = true;
         }
 
         balances = new AppTokenBalance[](count);
@@ -277,15 +287,31 @@ library GmxLib {
         }
     }
 
-    function _orderUsesWrappedNative(Order.Props memory order) private view returns (bool) {
-        if (order.addresses.initialCollateralToken == WRAPPED_NATIVE) return true;
-        try Reader(_GMX_READER).getMarket(DataStore(_GMX_DATA_STORE), order.addresses.market) returns (
-            Market.Props memory market
-        ) {
-            return (order.flags.isLong ? market.longToken : market.shortToken) == WRAPPED_NATIVE;
-        } catch {
-            return true;
+    function _orderUsesWrappedNative(
+        Order.Props memory order,
+        address[] memory markets,
+        Market.Props[] memory marketStructs,
+        uint256 marketCount
+    ) private view returns (bool trackNative, uint256 newMarketCount) {
+        newMarketCount = marketCount;
+        if (order.addresses.initialCollateralToken == WRAPPED_NATIVE) return (true, newMarketCount);
+
+        uint256 seenAt = _findAddress(markets, marketCount, order.addresses.market);
+        if (seenAt == marketCount) {
+            try Reader(_GMX_READER).getMarket(DataStore(_GMX_DATA_STORE), order.addresses.market) returns (
+                Market.Props memory market
+            ) {
+                markets[marketCount] = order.addresses.market;
+                marketStructs[marketCount] = market;
+                newMarketCount = marketCount + 1;
+            } catch {
+                return (true, newMarketCount);
+            }
         }
+        return (
+            (order.flags.isLong ? marketStructs[seenAt].longToken : marketStructs[seenAt].shortToken) == WRAPPED_NATIVE,
+            newMarketCount
+        );
     }
 
     function _appendGmxPosBalances(

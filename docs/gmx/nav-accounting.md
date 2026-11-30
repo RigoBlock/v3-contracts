@@ -77,8 +77,9 @@ they are NOT threaded through constructor parameters.
 
 Some GMX synthetic index tokens (e.g. LIT/USD, XMR/USD) are priced off-chain via
 Data Streams and therefore have no on-chain `priceFeed` entry in the GMX
-Chainlink provider. If such a token were left unpriced, any position using it as
-an index token would have its unrealised PnL excluded from NAV.
+Chainlink provider. Rigoblock cannot read those signed Data Stream prices in its NAV path. If such
+a token were left unpriced, any position using it as an index token would have its unrealised PnL
+excluded from NAV.
 
 `GmxFallback` keeps a hardcoded, batched list of fallback entries that
 map each synthetic index token address to an on-chain Chainlink USD aggregator
@@ -99,10 +100,12 @@ uint256 scaledPrice = (answer * multiplier) / 1e30;
 **Bug bounty scope note.** The fallback mapping is generated against a pinned fork block
 (`Constants.ARB_GMX_BLOCK`), and the fork tests verify it against chain state at that block.
 Changes to the mapping that result solely from bumping the pinned block — e.g. a Chainlink
-Data Stream going stale, or GMX deprecating/delisting a synthetic token — are considered
+fallback aggregator going stale, or GMX deprecating/delisting a synthetic token — are considered
 informative maintenance, not vulnerabilities, and are out of scope of the bug bounty
-program. In-scope findings are wrong multipliers/feeds relative to on-chain GMX config at
-the pinned block, or code defects in the pricing logic itself.
+program. A stale fallback aggregator is not necessarily a stale GMX Data Stream: GMX may continue
+executing with fresh signed prices while Rigoblock rejects new orders and uses collateral-only NAV.
+In-scope findings are wrong multipliers/feeds relative to on-chain GMX config at the pinned block,
+or code defects in the pricing logic itself.
 
 ### 5. Get Position Info
 
@@ -207,9 +210,9 @@ Both paths ensure GMX queries add negligible overhead to pools with no activity.
 
 ## Staleness Handling
 
-GMX position data inherits Chainlink oracle staleness. `IGmxChainlinkPriceFeedProvider.getOraclePrice(token, "")` delegates to the configured Chainlink aggregator; no additional freshness check is applied inside `GmxLib`. Production usage should ensure Chainlink feeds are live.
+GMX position data inherits Chainlink oracle staleness. The primary GMX provider enforces GMX's per-token `PRICE_FEED_HEARTBEAT_DURATION`; `GmxLib` adds no second freshness check on that path. Production usage should ensure Chainlink feeds are live.
 
-`GmxLib.getGmxPrice` wraps the call in a `try/catch` — if the oracle reverts (paused, feed removed, etc.) it falls back to the hardcoded Chainlink aggregator. If the fallback is also unavailable/stale, it returns a zero `Price.Props`. The position retains its collateral-only balance, and all pool operations remain available.
+`GmxLib.getGmxPrice` wraps the call in a `try/catch` — if the provider reverts (paused, missing, stale, or removed feed) it falls back to the hardcoded Chainlink aggregator, which instead uses Rigoblock's global 26-hour heartbeat. If the fallback is also unavailable/stale, it returns a zero `Price.Props`. The position retains its collateral-only balance, and all pool operations remain available. Thus primary-feed and fallback-feed failure triggers differ by configuration, but both converge on the same documented collateral-only behavior.
 
 ### Why the fallback heartbeat is 26 hours
 
@@ -226,7 +229,7 @@ The following are intentionally omitted; please do not report them:
 - **`updatedAt` in the future** (`updatedAt > block.timestamp`): would require a Chainlink aggregator stamping rounds with a future timestamp. That is a catastrophic feed failure, i.e. third-party oracle misbehaviour, which is out of scope of the bug bounty program. No gas is spent guarding it.
 - **Per-feed heartbeat bounds**: the single 26h constant covers all rows; a per-feed bound packed into the `uint168` would add lookup cost for no security gain (see margin argument above).
 
-> **NAV impact of fallback:** `_collateralOnlyBalances` ignores unrealised PnL, price impact, and fees, so it can overstate or underestimate the true position value during an oracle or Reader outage. This is an accepted availability trade-off, not a pool-wide DoS: mint, burn, purge, and NAV updates continue. The app cannot be purged while an open position reports collateral or the dust sentinel. Changed v2.2.1 Reader ABI types are imported from the pinned `2026-10-23-deployments` submodule.
+> **NAV impact of fallback:** `_collateralOnlyBalances` ignores unrealised PnL, price impact, and fees. Collateral-only is not a lower bound or a universally conservative estimate: it can overstate a losing position or underestimate a profitable one for as long as an oracle or Reader outage persists. Zeroing collateral would create the opposite error and potential mint/burn dilution; blocking the pool would create a GMX-specific DoS for every holder. The protocol therefore accepts this bounded-information approximation and keeps mint, burn, purge, and NAV updates available. The app cannot be purged while an open position reports collateral or the dust sentinel. Changed v2.2.1 Reader ABI types are imported from the pinned `2026-10-23-deployments` submodule.
 
 ## Negative and Zero Net Position Value
 
@@ -235,6 +238,10 @@ liability; instead, the position reports one wei when it has no claimable fundin
 non-empty balance prevents `purgeInactiveTokensAndApps` from dropping the GMX app while the position
 remains open, so recovery or liquidation proceeds remain visible. Unvested claimable collateral uses
 the same dust-sentinel protection until it vests, and premature claims do not remove its storage key.
+Pending status means either a positive adjusted claimable amount or ordinary zero-factor vesting
+inside the delay. GMX does not decrement the account's raw rebate key on claims, so a partial-factor
+claim can leave `claimed < amount` with nothing left to claim; such fully claimed keys and their
+sentinels are removed.
 A separate one-wei native-ETH entry is appended only while an open or pending position can pay
 WETH collateral or directional PnL. This prevents native ETH from being pruned when keeper-created
 liquidation/ADL orders can unwrap either payout token. Order fees, funding, claimable balances, a

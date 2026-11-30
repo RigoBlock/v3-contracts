@@ -308,8 +308,9 @@ describe("ProxyFactory", async () => {
     });
   });
 
-  describe("canonical pool proxy metadata", async () => {
-    it("reproduces the Lighter tester pool CREATE2 address", async () => {
+  describe("canonical pool proxy metadata @skip-on-coverage", async () => {
+    it("reproduces the Lighter tester pool CREATE2 address", async function () {
+      if (process.env.COVERAGE) this.skip();
       const artifact = await readArtifact("RigoblockPoolProxy");
       const salt = keccak256(
         AbiCoder.defaultAbiCoder().encode(

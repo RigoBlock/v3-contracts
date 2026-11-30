@@ -336,6 +336,7 @@ contract GmxLibTest is Test {
 
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
+        vm.expectCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, MARKET), 1);
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // LimitIncrease collateral + MarketDecrease execution fee.

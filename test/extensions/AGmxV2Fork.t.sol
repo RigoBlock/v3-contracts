@@ -251,6 +251,16 @@ contract AGmxV2ForkTest is Test {
         assertEq(IMinimumVersion(address(agmxV2)).requiredVersion(), "4.4.1");
     }
 
+    /// @notice The v2.2.1 router uses the unchanged live DataStore, RoleStore, and controller role.
+    function test_GmxV221_RouterConfigurationMatchesLiveState() public view {
+        assertEq(address(GMX_ROUTER.dataStore()), GMX_DATA_STORE, "router DataStore mismatch");
+        assertEq(address(GMX_ROUTER.roleStore()), GMX_ROLE_STORE, "router RoleStore mismatch");
+        assertTrue(
+            RoleStore(GMX_ROLE_STORE).hasRole(address(GMX_ROUTER), _GMX_CONTROLLER_ROLE),
+            "router must retain CONTROLLER"
+        );
+    }
+
     /// @notice Direct calls to the adapter are blocked.
     function test_DirectCallReverts() public {
         IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
@@ -623,6 +633,49 @@ contract AGmxV2ForkTest is Test {
 
         uint256 balanceAfter = IERC20(token).balanceOf(pool);
         assertEq(balanceAfter - balanceBefore, amount, "actual WETH transfer must equal computed claimable amount");
+    }
+
+    /// @notice A partial-factor claim reduces both the raw and claimed amounts, allowing key removal.
+    function test_ClaimCollateral_PartialFactor_RemovesFullyClaimedKey() public {
+        address token = ARB_WETH;
+        uint256 amount = 0.01 ether;
+        (address market, uint256 timeKey) = _setupClaimableCollateral(token, amount);
+
+        bytes32 factorKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_FACTOR_KEY, market, token, timeKey, pool)
+        );
+        bytes32 reductionKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_REDUCTION_FACTOR_KEY, market, token, timeKey, pool)
+        );
+        address controller = _getController();
+        vm.startPrank(controller);
+        DataStore(GMX_DATA_STORE).setUint(factorKey, 0.8e30);
+        DataStore(GMX_DATA_STORE).setUint(reductionKey, 0.3e30);
+        vm.stopPrank();
+
+        address[] memory markets = new address[](1);
+        markets[0] = market;
+        address[] memory tokens = new address[](1);
+        tokens[0] = token;
+        uint256[] memory timeKeys = new uint256[](1);
+        timeKeys[0] = timeKey;
+        bytes32 amountKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_AMOUNT_KEY, market, token, timeKey, pool)
+        );
+        uint256 balanceBefore = IERC20(token).balanceOf(pool);
+
+        vm.expectEmit(true, false, false, false);
+        emit ClaimableCollateralRemoved(amountKey);
+        vm.prank(poolOwner);
+        IAGmxV2(pool).claimCollateral(markets, tokens, timeKeys, address(this));
+
+        assertEq(IERC20(token).balanceOf(pool) - balanceBefore, amount / 2, "claim must pay the adjusted 50%");
+        assertEq(DataStore(GMX_DATA_STORE).getUint(amountKey), amount, "GMX keeps the account raw amount unchanged");
+        bytes32 claimedKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMED_COLLATERAL_AMOUNT_KEY, market, token, timeKey, pool)
+        );
+        assertEq(DataStore(GMX_DATA_STORE).getUint(claimedKey), amount / 2, "claimed amount must equal the remainder");
+        assertEq(_gmxEAppsTokenBalance(token), 0, "a fully claimed partial-factor rebate must not leave a sentinel");
     }
 
     /// @dev Helper for `test_ClaimCollateral_FormulaParity_RealTransfer`.
