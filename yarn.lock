@@ -385,12 +385,12 @@
     deep-eql "^5.0.1"
 
 "@nomicfoundation/hardhat-ethers@^4.0.0":
-  version "4.2.2"
-  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-ethers/-/hardhat-ethers-4.2.2.tgz#65dbbdfdcf4362788c7439d80165218234f6946e"
-  integrity sha512-gag6y9TBEzmHsSlNbsTD/brlJVrodiBHxNctZj1peKUURTOaW/QP3wGyrpGWJMQrWDKc3b+d7Vdb/3aFuJuK2w==
+  version "4.2.3"
+  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-ethers/-/hardhat-ethers-4.2.3.tgz#8f6501fbcb7d5b137507f074394e563b606dda9e"
+  integrity sha512-NQBrYG96aleg4qkW37hRjsMFPKXnG8lV5iLmeDzBRR7d1G1e9Be2sjHWKtpK9AyEQCsb/FIHoVF/6wEuNmaghQ==
   dependencies:
     "@nomicfoundation/hardhat-errors" "^3.1.0"
-    "@nomicfoundation/hardhat-utils" "^5.0.0"
+    "@nomicfoundation/hardhat-utils" "^5.2.0"
     "@nomicfoundation/hardhat-zod-utils" "^3.0.5"
     ethereum-cryptography "^3.0.0"
     ethers "^6.14.0"
