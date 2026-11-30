@@ -82,10 +82,12 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
         );
 
         _trackToken(params.addresses.initialCollateralToken);
-        _trackToken(address(0));
 
         // Track the PnL token so keeper-driven closes/liquidations remain visible to NAV.
         address pnlToken = params.isLong ? longToken : shortToken;
+        if (params.addresses.initialCollateralToken == WRAPPED_NATIVE || pnlToken == WRAPPED_NATIVE) {
+            _trackToken(address(0));
+        }
         if (pnlToken != params.addresses.initialCollateralToken) {
             _trackToken(pnlToken);
         }

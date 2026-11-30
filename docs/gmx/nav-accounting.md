@@ -97,7 +97,7 @@ uint256 scaledPrice = (answer * multiplier) / 1e30;
   scripts in `scripts/gmx/`.
 
 **Bug bounty scope note.** The fallback mapping is generated against a pinned fork block
-(`Constants.ARB_BLOCK`), and the fork tests verify it against chain state at that block.
+(`Constants.ARB_GMX_BLOCK`), and the fork tests verify it against chain state at that block.
 Changes to the mapping that result solely from bumping the pinned block — e.g. a Chainlink
 Data Stream going stale, or GMX deprecating/delisting a synthetic token — are considered
 informative maintenance, not vulnerabilities, and are out of scope of the bug bounty
@@ -235,8 +235,11 @@ liability; instead, the position reports one wei when it has no claimable fundin
 non-empty balance prevents `purgeInactiveTokensAndApps` from dropping the GMX app while the position
 remains open, so recovery or liquidation proceeds remain visible. Unvested claimable collateral uses
 the same dust-sentinel protection until it vests, and premature claims do not remove its storage key.
-A separate one-wei native-ETH entry is appended whenever any GMX balance exists, preventing native
-ETH from being pruned during GMX exposure and allowing it to be pruned after all exposure ends.
+A separate one-wei native-ETH entry is appended only while an open or pending position can pay
+WETH collateral or directional PnL. This prevents native ETH from being pruned when keeper-created
+liquidation/ADL orders can unwrap either payout token. Order fees, funding, claimable balances, a
+WETH pool base token, and unrelated active WETH wallet balances do not retain the sentinel, and
+native ETH can be pruned after relevant exposure ends.
 
 ## Collateral Token Tracking Design
 

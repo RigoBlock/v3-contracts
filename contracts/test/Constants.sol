@@ -28,9 +28,12 @@ library Constants {
     /// @dev Re-exported from ForkBlocks for backward compatibility
     uint256 internal constant UNICHAIN_BLOCK = ForkBlocks.UNICHAIN_BLOCK;
 
-    /// @notice Arbitrum One block number for fork tests (GMX adapter)
+    /// @notice Arbitrum One block number for non-GMX fork tests
     /// @dev Re-exported from ForkBlocks for backward compatibility
     uint256 internal constant ARB_BLOCK = ForkBlocks.ARB_BLOCK;
+
+    /// @notice Arbitrum One block number for GMX adapter fork tests
+    uint256 internal constant ARB_GMX_BLOCK = ForkBlocks.ARB_GMX_BLOCK;
 
     /// @notice HyperEVM block number for fork tests
     /// @dev Re-exported from ForkBlocks for backward compatibility

@@ -18,6 +18,7 @@ Every new branch must bump all fork blocks in `contracts/test/ForkBlocks.sol` to
 - Update the per-block comments with the new values and dates.
 - `ForkBlocks.sol` is hashed into the CI cache key, so the bump also keeps fork caches fresh.
 - Tests must **never** introduce their own local block pins. `git grep createSelectFork` should show only `Constants.*_BLOCK`. If a test seems to need a historical pin, make the test pin-agnostic instead.
+- Keep protocol-specific pins such as `ARB_GMX_BLOCK` isolated from the general `ARB_BLOCK`, so an external-protocol upgrade cannot invalidate unrelated market-state fixtures.
 
 ### Test obsolescence review
 

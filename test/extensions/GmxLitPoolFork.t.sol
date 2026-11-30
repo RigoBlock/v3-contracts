@@ -20,6 +20,7 @@ import {IAuthority} from "../../contracts/protocol/interfaces/IAuthority.sol";
 import {IOwnedUninitialized} from "../../contracts/utils/owned/IOwnedUninitialized.sol";
 import {IPoolRegistry} from "../../contracts/protocol/interfaces/IPoolRegistry.sol";
 import {ISmartPoolActions} from "../../contracts/protocol/interfaces/v4/pool/ISmartPoolActions.sol";
+import {IEOracle} from "../../contracts/protocol/extensions/adapters/interfaces/IEOracle.sol";
 import {IERC20} from "../../contracts/protocol/interfaces/IERC20.sol";
 import {IAGmxV2} from "../../contracts/protocol/extensions/adapters/interfaces/IAGmxV2.sol";
 import {DeploymentParams, Extensions, EAppsParams} from "../../contracts/protocol/types/DeploymentParams.sol";
@@ -65,7 +66,7 @@ contract GmxLitPoolForkHarness {
 /// @dev A fresh smart pool is created on the fork and opens a LIT/USD long with WETH
 ///  collateral — the same market and direction the live pool held — then the same valuation
 ///  assertions run against it. Because the position is created by the test itself, this suite
-///  works at any recent ARB_BLOCK and no longer pins the last block where the live pool's
+///  works at any recent ARB_GMX_BLOCK and no longer pins the last block where the live pool's
 ///  position happened to be open. Lesson baked in from the GMX v2.2c rotation: never assert
 ///  on live third-party state that the test does not control.
 contract GmxLitPoolFork is Test {
@@ -100,12 +101,12 @@ contract GmxLitPoolFork is Test {
     address internal pool;
 
     function setUp() public {
-        vm.createSelectFork("arbitrum", Constants.ARB_BLOCK);
+        vm.createSelectFork("arbitrum", Constants.ARB_GMX_BLOCK);
 
-        // Guard: if the RPC does not serve state at ARB_BLOCK, contracts have no code.
+        // Guard: if the RPC does not serve state at ARB_GMX_BLOCK, contracts have no code.
         require(
             address(GMX_READER).code.length > 0,
-            "Fork guard: GMX Reader has no code at ARB_BLOCK - check ARBITRUM_MAINNET_RPC_URL"
+            "Fork guard: GMX Reader has no code at ARB_GMX_BLOCK - check ARBITRUM_MAINNET_RPC_URL"
         );
 
         // Realistic gas price so computeExecutionFee returns a non-zero value.
@@ -215,6 +216,17 @@ contract GmxLitPoolFork is Test {
             int256 amount = balances[i].amount;
             require(amount >= 0, "Unexpected negative GMX balance");
 
+            if (token == address(0)) {
+                assertEq(amount, 1, "native ETH entry must only be the one-wei purge sentinel");
+                assertTrue(IEOracle(pool).hasPriceFeed(token), "pool oracle must recognize native ETH");
+                assertEq(
+                    IEOracle(pool).convertTokenAmount(token, amount, ARB_WETH),
+                    amount,
+                    "pool oracle must convert native ETH through wrapped native"
+                );
+                continue;
+            }
+
             Price.Props memory price = harness.safeGetGmxPrice(token);
             assertGt(price.min, 0, "GMX balance token must be priced");
 
@@ -228,6 +240,8 @@ contract GmxLitPoolFork is Test {
         console2.log("Total GMX position USD value:", totalUsd);
         assertGt(totalUsd, 0, "Fixture pool GMX position must have a positive NAV contribution");
         assertLt(totalUsd, 10_000, "Fixture pool GMX valuation exceeds the 1 WETH collateral sanity bound");
+
+        ISmartPoolActions(pool).updateUnitaryValue();
     }
 
     // =========================================================================

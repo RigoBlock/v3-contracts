@@ -209,14 +209,16 @@ a feedless token in any of them is a hard revert, not a silent exclusion.
 
 **Ungated paths must be pre-tracked.** The PnL token can arrive WITHOUT any
 adapter call (keeper-driven closes/liquidations), which is why
-`createIncreaseOrder` tracks it at admission, alongside `address(0)` for native liquidation/ADL
-unwraps. `EGmxCallback.afterOrderExecution` records claimable-collateral keys and markets, while
-`receive()` only accepts native currency: neither activates native ETH in the pool's active-token
-set. In addition, `GmxLib` appends a one-wei native-ETH balance whenever any GMX position, order,
-or claimable balance exists, so `purgeInactiveTokensAndApps` cannot remove native ETH during GMX
-exposure; it can prune naturally after all exposure is gone. If either arrived untracked, there
-would be a window where the wallet balance is invisible to NAV and minters could dilute existing
-holders.
+`createIncreaseOrder` tracks it at admission, alongside `address(0)` when collateral or directional
+PnL is WETH, because either token can be unwrapped by keeper-created liquidation/ADL orders.
+`EGmxCallback.afterOrderExecution` records claimable-collateral keys and markets, while `receive()`
+only accepts native currency: neither activates native ETH in the pool's active-token set. In
+addition, `GmxLib` appends a one-wei native-ETH balance while an open or pending position can pay
+WETH collateral or directional PnL, so `purgeInactiveTokensAndApps` cannot remove native ETH
+during relevant exposure. Order fees, funding, claimable balances, a WETH pool base token, and
+unrelated active WETH wallet balances do not retain the sentinel, and native ETH can prune
+naturally after relevant exposure ends. If a native payout arrived untracked, there would be
+a window where the wallet balance is invisible to NAV and minters could dilute existing holders.
 
 **Pre-claim funding is valued independently of tracking.** Claimable funding
 appears in NAV via the `GMX_V2_POSITIONS` app-balance read (`GmxLib`), which

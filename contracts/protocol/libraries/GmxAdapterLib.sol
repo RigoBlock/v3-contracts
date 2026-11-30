@@ -106,11 +106,6 @@ library GmxAdapterLib {
             amountKey
         ];
         if (info.token == address(0)) return 0;
-        GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers.getClaimableCollateralAmount(
-            amountKey,
-            info,
-            account
-        );
-        return status.amount;
+        return GmxClaimableHelpers.getClaimableCollateralAmount(amountKey, info, account).amount;
     }
 }

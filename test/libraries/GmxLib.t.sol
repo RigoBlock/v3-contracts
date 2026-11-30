@@ -253,24 +253,66 @@ contract GmxLibTest is Test {
     // getGmxPositionBalances — pending increase orders
     // =========================================================================
 
-    /// @notice MarketIncrease order with execution fee → 2 entries.
+    /// @notice MarketIncrease order fees do not retain native ETH without WETH payout exposure.
     function test_GetGmxPositionBalances_OnePendingMarketIncreaseOrder() public {
         Position.Props[] memory emptyPos = new Position.Props[](0);
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 500e6;
+        orders[0].order.numbers.executionFee = 0.001 ether;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 2);
+        assertEq(balances[0].token, COL_TOKEN);
+        assertEq(balances[0].amount, int256(500e6));
+        assertEq(balances[1].token, WRAPPED_NATIVE);
+        assertEq(balances[1].amount, int256(0.001 ether));
+    }
+
+    /// @notice A pending WETH-collateral order retains native ETH before execution.
+    function test_GetGmxPositionBalances_PendingWethOrder_AddsNativeSentinel() public {
+        Position.Props[] memory emptyPos = new Position.Props[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
+
+        ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
+        orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.initialCollateralToken = WRAPPED_NATIVE;
+        orders[0].order.numbers.initialCollateralDeltaAmount = 1 ether;
         orders[0].order.numbers.executionFee = 0.001 ether;
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         assertEq(balances.length, 3);
-        assertEq(balances[0].token, COL_TOKEN);
-        assertEq(balances[0].amount, int256(500e6));
+        assertEq(balances[0].token, WRAPPED_NATIVE);
         assertEq(balances[1].token, WRAPPED_NATIVE);
-        assertEq(balances[1].amount, int256(0.001 ether));
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
+    }
+
+    /// @notice A market-read failure conservatively retains native tracking for a pending order.
+    function test_GetGmxPositionBalances_PendingOrderMarketFailure_AddsNativeSentinel() public {
+        Position.Props[] memory emptyPos = new Position.Props[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
+
+        ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
+        orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
+        orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
+        orders[0].order.numbers.initialCollateralDeltaAmount = 500e6;
+        orders[0].order.numbers.executionFee = 0.001 ether;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCallRevert(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode("market error"));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 3);
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
     }
 
     /// @notice LimitIncrease collateral is counted; MarketDecrease collateral is NOT
@@ -281,20 +323,23 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](2);
         orders[0].order.numbers.orderType = Order.OrderType.LimitIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 200e6;
         orders[0].order.numbers.executionFee = 0; // no fee entry
 
         orders[1].order.numbers.orderType = Order.OrderType.MarketDecrease;
+        orders[1].order.addresses.market = MARKET;
         orders[1].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[1].order.numbers.initialCollateralDeltaAmount = 999e6; // must be skipped
         orders[1].order.numbers.executionFee = 0.002 ether;
 
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        // LimitIncrease collateral + MarketDecrease execution fee → 2 entries
-        assertEq(balances.length, 3);
+        // LimitIncrease collateral + MarketDecrease execution fee.
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(200e6));
         assertEq(balances[1].token, WRAPPED_NATIVE);
@@ -308,14 +353,16 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketDecrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 500e6; // must be ignored
         orders[0].order.numbers.executionFee = 0.003 ether;
 
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, WRAPPED_NATIVE);
         assertEq(balances[0].amount, int256(0.003 ether));
     }
@@ -328,14 +375,16 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 0; // size-only increase
         orders[0].order.numbers.executionFee = 0.001 ether;
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        // Must return 1 entry for the execution fee only (no collateral entry).
-        assertEq(balances.length, 2);
+        // Return only the execution fee (no collateral entry or native sentinel).
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, WRAPPED_NATIVE);
         assertEq(balances[0].amount, int256(0.001 ether));
     }
@@ -376,9 +425,56 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // net = 1000e6 + 100e30/1e24 + 0 - 10e6 = 1000e6 + 100e6 - 10e6 = 1090e6
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(1090e6));
+    }
+
+    /// @notice WETH-collateral positions retain the native sentinel for keeper-created unwraps.
+    function test_GetGmxPositionBalances_WethPosition_AddsNativeSentinel() public {
+        _mockOnePosition(WRAPPED_NATIVE, 1000e6, 100e30, int256(0), Price.Props({min: 1e24, max: 1e24}), 10e6, 0, 0);
+        ReaderUtils.OrderInfo[] memory emptyOrders = new ReaderUtils.OrderInfo[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 2);
+        assertEq(balances[0].token, WRAPPED_NATIVE);
+        assertEq(balances[1].token, address(0));
+        assertEq(balances[1].amount, 1);
+    }
+
+    /// @notice Non-WETH positions do not add native ETH to the active-token set.
+    function test_GetGmxPositionBalances_NonWethPosition_DoesNotAddNativeSentinel() public {
+        _mockOnePosition(COL_TOKEN, 1000e6, 100e30, int256(0), Price.Props({min: 1e24, max: 1e24}), 10e6, 0, 0);
+        ReaderUtils.OrderInfo[] memory emptyOrders = new ReaderUtils.OrderInfo[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 1);
+        assertEq(balances[0].token, COL_TOKEN);
+        assertNotEq(balances[0].token, address(0));
+    }
+
+    /// @notice WETH directional PnL can be paid separately from non-WETH collateral.
+    function test_GetGmxPositionBalances_NonWethCollateral_WethPnl_AddsNativeSentinel() public {
+        _mockOnePositionWithIndexPrice(true, 1000e6, 0, _defaultPrice());
+
+        Market.Props memory mktData = _buildMarket();
+        mktData.longToken = WRAPPED_NATIVE;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(mktData));
+        vm.mockCall(
+            GMX_CHAINLINK_PRICE_FEED,
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, WRAPPED_NATIVE, ""),
+            abi.encode(_defaultPrice())
+        );
+        ReaderUtils.OrderInfo[] memory emptyOrders = new ReaderUtils.OrderInfo[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 2);
+        assertEq(balances[0].token, COL_TOKEN);
+        assertEq(balances[1].token, address(0));
+        assertEq(balances[1].amount, 1);
     }
 
     /// @notice Negative PnL capped so net is still positive.
@@ -399,7 +495,7 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // net = 1000e6 - ceil(50e30/1e24) - 10e6 = 1000e6 - 50e6 - 10e6 = 940e6
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].amount, int256(940e6));
     }
 
@@ -420,7 +516,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].amount, 1);
     }
 
@@ -442,7 +538,7 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // 3 entries: net collateral + long funding fee + short funding fee
-        assertEq(balances.length, 4);
+        assertEq(balances.length, 3);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(995e6)); // 1000e6 - 5e6
         assertEq(balances[1].token, LONG_TOKEN);
@@ -468,7 +564,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].amount, int256(1050e6));
     }
 
@@ -489,7 +585,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].amount, int256(970e6));
     }
 
@@ -511,7 +607,7 @@ contract GmxLibTest is Test {
 
         // The zero-price guard excludes PnL and retains collateral.
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].amount, int256(500e6));
     }
 
@@ -531,7 +627,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(collateralAmount));
     }
@@ -552,7 +648,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(collateralAmount));
     }
@@ -576,7 +672,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(500e6));
     }
@@ -599,7 +695,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(collateralAmount));
     }
@@ -634,7 +730,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = gmxHarness.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(777e6));
     }
@@ -668,7 +764,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = gmxHarness.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(777e6));
     }
@@ -704,7 +800,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = gmxHarness.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(500e6));
     }
@@ -719,7 +815,7 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // net = 1000e6 + 0 + 0 - 0 = 1000e6
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].amount, int256(1000e6));
     }
 
@@ -922,7 +1018,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 4);
+        assertEq(balances.length, 3);
         assertEq(balances[0].amount, int256(100e6));
         assertEq(balances[1].amount, int256(200e6));
         assertEq(balances[2].amount, int256(300e6));
@@ -1036,7 +1132,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 3);
+        assertEq(balances.length, 2);
         assertEq(balances[0].amount, int256(100e6));
         assertEq(balances[1].amount, int256(200e6));
     }
@@ -1119,7 +1215,7 @@ contract GmxLibTest is Test {
         );
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(address(this));
-        assertEq(balances.length, 3);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, token);
         assertEq(balances[0].amount, int256(fundingAmount));
         assertEq(balances[1].token, token);
@@ -1164,7 +1260,7 @@ contract GmxLibTest is Test {
         );
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(address(this));
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, 1);
     }
@@ -1200,7 +1296,7 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(address(this));
 
-        assertEq(balances.length, 3);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, LONG_TOKEN);
         assertEq(balances[0].amount, int256(positionFunding));
         assertEq(balances[1].token, LONG_TOKEN);
@@ -1423,7 +1519,7 @@ contract GmxLibTest is Test {
         );
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(address(this));
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, token);
         assertEq(balances[0].amount, int256(fundingAmount));
     }
@@ -1695,7 +1791,7 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // Fail-soft: PnL is still valued (no collateral-only fallback, no fabricated cap).
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(1100e6)); // 1000e6 + 100e30 / 1e24
     }
@@ -1708,10 +1804,12 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 500e6;
         orders[0].order.numbers.executionFee = 0.001 ether;
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         // The collateral token cannot be priced via the GMX provider; the pending-order
         //  path must not consult it and must not drop or fabricate the amount.
@@ -1722,7 +1820,7 @@ contract GmxLibTest is Test {
         );
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 3);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(500e6));
         assertEq(balances[1].token, WRAPPED_NATIVE);

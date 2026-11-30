@@ -24,16 +24,17 @@ library ForkBlocks {
     ///      pin follows routine bumps like every other chain.
     uint256 internal constant UNICHAIN_BLOCK = 59_500_000;
 
-    /// @notice Arbitrum One block number for fork tests (GMX v2.2.1 adapter tests, 2026-11-30).
-    /// @dev Any recent block works: every GMX fork test creates its own fixture pool and
-    ///      positions at this block (no test asserts on live third-party state). The value is
-    ///      pinned only for CI fork-cache stability and archive availability on the CI RPC.
-    ///      Update freely when the cached fork state needs to change; the fallback fork tests
-    ///      in AGmxV2ForkTest fail loudly with a "bump ForkBlocks.ARB_BLOCK" hint when a GMX
-    ///      synthetic token listed after this block is added to the fallback table.
+    /// @notice Arbitrum One block number for Uniswap and other non-GMX fork tests.
     /// @dev Pinned after the Universal Router 2.1.2 deployment (block 506_233_838, 2026-09-17)
-    ///      so adapter fork tests can execute against the live 2.1.2 router.
-    uint256 internal constant ARB_BLOCK = 528_830_000;
+    ///      so adapter fork tests can execute against the live 2.1.2 router. GMX upgrades use a
+    ///      separate pin so they cannot invalidate unrelated market-state assumptions.
+    uint256 internal constant ARB_BLOCK = 516_100_000;
+
+    /// @notice Arbitrum One block number for GMX v2.2.1 adapter fork tests (2026-11-30).
+    /// @dev Every GMX fork test creates its own fixture pool and positions at this block. The
+    ///      fallback fork tests fail loudly with a "bump ForkBlocks.ARB_GMX_BLOCK" hint when a
+    ///      synthetic token listed after this block is added to the fallback table.
+    uint256 internal constant ARB_GMX_BLOCK = 528_830_000;
 
     /// @notice HyperEVM block number for fork tests (2026-10, ~48.9M)
     uint256 internal constant HYPEREVM_BLOCK = 48_900_000;
