@@ -405,6 +405,58 @@ contract AGmxV2UnitTest is Test {
         assertGt(proxy.activeTokenPosition(address(0)), 0, "native payout token must be NAV-tracked");
     }
 
+    /// @notice WETH directional PnL activates native tracking even with non-WETH collateral.
+    function test_CreateIncreaseOrder_NonWethCollateral_WethPnl_TracksNative() public {
+        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
+        address collateral = makeAddr("collateral");
+        vm.deal(address(proxy), 1 ether);
+        _mockCreateOrderInfrastructure();
+        vm.mockCall(
+            _GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, _GMX_DATA_STORE, market),
+            abi.encode(
+                Market.Props({
+                    marketToken: market,
+                    indexToken: indexToken,
+                    longToken: WRAPPED_NATIVE,
+                    shortToken: collateral
+                })
+            )
+        );
+        _mockIndexPrice(indexToken);
+
+        IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, collateral, true);
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+
+        assertGt(proxy.activeTokenPosition(address(0)), 0, "native payout token must be NAV-tracked");
+    }
+
+    /// @notice Fully non-WETH collateral and PnL does not activate native tracking.
+    function test_CreateIncreaseOrder_NonWethExposure_DoesNotTrackNative() public {
+        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
+        address collateral = makeAddr("collateral");
+        vm.deal(address(proxy), 1 ether);
+        _mockCreateOrderInfrastructure();
+        vm.mockCall(
+            _GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, _GMX_DATA_STORE, market),
+            abi.encode(
+                Market.Props({
+                    marketToken: market,
+                    indexToken: indexToken,
+                    longToken: collateral,
+                    shortToken: collateral
+                })
+            )
+        );
+        _mockIndexPrice(indexToken);
+
+        IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, collateral, true);
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+
+        assertEq(proxy.activeTokenPosition(address(0)), 0, "native token must remain untracked");
+    }
+
     /// @notice LIT/USD is priced via the hardcoded fallback feed. When that feed is past
     ///  the 26h staleness bound the index token is unpriced and the increase must revert.
     function test_CreateIncreaseOrder_StaleFallbackIndexToken_Reverts() public {
@@ -547,6 +599,24 @@ contract AGmxV2UnitTest is Test {
             _GMX_ROLE_STORE,
             abi.encodeWithSelector(RoleStore.hasRole.selector, address(GMX_ROUTER), _GMX_CONTROLLER_ROLE),
             abi.encode(false)
+        );
+    }
+
+    function _mockIndexPrice(address indexToken) internal {
+        vm.mockCall(
+            GMX_CHAINLINK_PRICE_FEED,
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, indexToken, ""),
+            abi.encode(
+                OracleUtils.ValidatedPrice(
+                    indexToken,
+                    1e30,
+                    1e30,
+                    1e30,
+                    1e30,
+                    block.timestamp,
+                    GMX_CHAINLINK_PRICE_FEED
+                )
+            )
         );
     }
 

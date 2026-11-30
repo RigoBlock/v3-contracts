@@ -91,6 +91,7 @@ contract GmxLibTest is Test {
     // Reused test addresses
     address internal constant POOL = address(0x1000);
     address internal constant MARKET = address(0x2000);
+    address internal constant MARKET2 = address(0x2001);
     address internal constant COL_TOKEN = address(0x3000);
     address internal constant INDEX_TOKEN = address(0x4000);
     address internal constant LONG_TOKEN = address(0x5000);
@@ -345,6 +346,45 @@ contract GmxLibTest is Test {
         assertEq(balances[0].amount, int256(200e6));
         assertEq(balances[1].token, WRAPPED_NATIVE);
         assertEq(balances[1].amount, int256(0.002 ether));
+    }
+
+    /// @notice Three orders across two markets fetch each distinct market exactly once.
+    function test_GetGmxPositionBalances_PendingOrders_DeduplicatesMarketReads() public {
+        Position.Props[] memory emptyPos = new Position.Props[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
+
+        ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](3);
+        for (uint256 i; i < orders.length; ++i) {
+            orders[i].order.numbers.orderType = Order.OrderType.MarketIncrease;
+            orders[i].order.addresses.market = i == 2 ? MARKET2 : MARKET;
+            orders[i].order.addresses.initialCollateralToken = COL_TOKEN;
+            orders[i].order.numbers.initialCollateralDeltaAmount = (i + 1) * 100e6;
+            orders[i].order.numbers.executionFee = 0.001 ether;
+        }
+        orders[2].order.flags.isLong = true;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+
+        Market.Props memory firstMarket = _buildMarket();
+        Market.Props memory secondMarket = _buildMarket();
+        secondMarket.marketToken = MARKET2;
+        secondMarket.longToken = WRAPPED_NATIVE;
+        vm.mockCall(
+            GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, MARKET),
+            abi.encode(firstMarket)
+        );
+        vm.mockCall(
+            GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, MARKET2),
+            abi.encode(secondMarket)
+        );
+        vm.expectCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, MARKET), 1);
+        vm.expectCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, MARKET2), 1);
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 7, "three collateral entries, three fees, and one native sentinel");
+        assertEq(balances[6].token, address(0));
+        assertEq(balances[6].amount, 1);
     }
 
     /// @notice A pending decrease order contributes only its execution fee.

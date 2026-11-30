@@ -52,15 +52,16 @@ library GmxClaimableHelpers {
         if (factorForAccount > factor) factor = factorForAccount;
 
         uint256 reduction = ds.getUint(reductionKey);
-        bool isVesting;
+        uint256 claimed = ds.getUint(claimedKey);
         if (factor == 0 && reduction == 0) {
             uint256 divisor = ds.getUint(GmxCallbackLib.CLAIMABLE_COLLATERAL_TIME_DIVISOR_KEY);
             uint256 maturityTime = info.timeKey * divisor;
             // If GMX changes the time divisor after the key is recorded, maturityTime can
             // move past block.timestamp. Treat it as not-yet-matured rather than reverting.
             uint256 timeDiff = block.timestamp > maturityTime ? block.timestamp - maturityTime : 0;
-            isVesting = timeDiff <= ds.getUint(GmxCallbackLib.CLAIMABLE_COLLATERAL_DELAY_KEY);
-            if (!isVesting) {
+            if (timeDiff <= ds.getUint(GmxCallbackLib.CLAIMABLE_COLLATERAL_DELAY_KEY)) {
+                status.hasPending = claimed < amount;
+            } else {
                 factor = _FLOAT_PRECISION;
             }
         }
@@ -68,9 +69,8 @@ library GmxClaimableHelpers {
         factor = factor > reduction ? factor - reduction : 0;
 
         uint256 adjusted = (amount * factor) / _FLOAT_PRECISION;
-        uint256 claimed = ds.getUint(claimedKey);
         status.amount = adjusted > claimed ? adjusted - claimed : 0;
         // A partial-factor claim can leave claimed < amount with nothing left to claim.
-        status.hasPending = status.amount > 0 || (isVesting && claimed < amount);
+        status.hasPending = status.amount > 0 || status.hasPending;
     }
 }
