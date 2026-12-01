@@ -115,14 +115,13 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
   bound, which exceeds the largest guarded feed heartbeat of 24h to absorb
   publication jitter on ordinary heartbeat rounds). This
   is the guard against a wrong multiplier ever reaching the contract again.
-- **Pinned fork block.** The fork test uses `Constants.ARB_BLOCK`
+- **Pinned fork block.** The fork test uses `Constants.ARB_GMX_BLOCK`
   (`contracts/test/ForkBlocks.sol`), not the latest block: CI caches fork
   state keyed by the `ForkBlocks.sol` hash, so chain data is populated once
   when the block is bumped, not on every run. Bump the block deliberately and
-  re-run the Arbitrum fork suites (`AGmxV2ForkTest` in
-  `test/extensions/AGmxV2Fork.t.sol`, `GmxLitPoolFork`, `AUniswapRouterFork`,
-  `NavViewStressedParityFork`). The test fails loudly, with a "bump
-  `ForkBlocks.ARB_BLOCK`" hint, when a mapped token's feed or GMX multiplier
+  re-run the GMX fork suites (`AGmxV2ForkTest` in
+  `test/extensions/AGmxV2Fork.t.sol` and `GmxLitPoolFork`). The test fails loudly, with a "bump
+  `ForkBlocks.ARB_GMX_BLOCK`" hint, when a mapped token's feed or GMX multiplier
   did not exist at the pinned block — i.e. the token was listed after it.
   Regular block bumps also clear dead mappings: the freshness assertion fails
   at the new block for any feed that has gone stale (market delisted /
@@ -135,7 +134,7 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
   Adding many new tokens may eventually require moving the registry to an
   external module; the current design is intended to fit the release set.
 - **Bug bounty scope.** The mapping is generated and verified against chain state at
-  the pinned `Constants.ARB_BLOCK`. Mapping changes that result solely from bumping the
+  the pinned `Constants.ARB_GMX_BLOCK`. Mapping changes that result solely from bumping the
   pinned block (stale Chainlink Data Streams, GMX deprecating synthetic tokens) are
   informative maintenance and out of scope of the bug bounty program; wrong
   multipliers/feeds relative to on-chain GMX config at the pinned block are in scope.

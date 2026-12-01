@@ -158,7 +158,19 @@ try target.exec{value: value}(...) returns (bytes memory result) {
 5. Use `StorageLib` for pool storage access.
 6. Add methods to `Authority.sol` via governance.
 
-When wrapping an external protocol, the adapter interface must expose the **same function signatures** as the underlying protocol interface. Copy the exact parameter list; do not wrap flat params into a struct or omit params. If a parameter must be overridden for security (e.g., `address receiver` that must always be `address(this)`), keep it in the interface but leave the variable name blank and ignore the caller-supplied value in the implementation. Document the override in the NatSpec.
+### External protocol interface parity
+
+The canonical interface for an adapter is the integrated protocol's own interface or router. Adapters must preserve that interface by default so clients, bots, and operator tooling can send the **same calldata to the pool that they would send to the integrated protocol**.
+
+- Mirror the canonical method name and exact parameter types and order. Preserve its return shape where the adapter exposes the method. Parameter names and `calldata`/`memory` data locations may differ because they do not change the selector.
+- Do not replace canonical parameters with a convenience struct, flatten a canonical struct, omit parameters, or substitute adapter-specific increase/decrease methods for a canonical `createOrder` method.
+- Keep security-sensitive parameters in the external signature even when the adapter ignores or sanitizes them. For example, a receiver may be forced to the pool and a swap type to `NoSwap` without changing the selector or calldata layout.
+- Adapter-specific helper methods may be added when necessary, but they must not replace the canonical entry points.
+- Add selector-equality tests against the integrated protocol's interface for every mirrored method, such as `IAdapter.method.selector == IRouter.method.selector`. Recheck these tests whenever the integration submodule or deployment ABI is upgraded.
+
+Deviations are permitted only for a concrete technical constraint, not for convenience or code deduplication. Each exception must document the exact signature difference, the technical reason, and how clients must encode calls in both the adapter interface NatSpec and the dedicated integration documentation. Behavioral overrides and their rationale belong in the integration documentation rather than verbose inline comments.
+
+**Existing exception — Across `AIntents.depositV3`:** Across accepts twelve flat parameters, while `IAIntents` accepts one `AcrossParams` tuple containing the same fields in the same order. The exact flat-parameter wrapper does not compile with Rigoblock's production no-`viaIR` settings, and enabling `viaIR` solely for this adapter is not accepted. Its selector therefore intentionally differs, and clients must encode the tuple documented in `docs/across/`.
 
 ## Adding a new extension
 

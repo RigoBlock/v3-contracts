@@ -963,7 +963,7 @@ contract ALighterUnit is Test {
     // =========================================================================
 
     function testRequiredVersion() public {
-        assertEq(IMinimumVersion(address(adapter)).requiredVersion(), "4.5.2");
+        assertEq(IMinimumVersion(address(adapter)).requiredVersion(), "4.5.0");
     }
 
     function testDirectCallToAdapterReverts() public {

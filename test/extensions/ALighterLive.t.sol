@@ -24,11 +24,10 @@ import {IEApps} from "../../contracts/protocol/extensions/adapters/interfaces/IE
 /// @dev testLive_NavExactness compares against "latest" state; see its @dev for the
 ///  bracketed-price retry policy and the observed-skew fallback bound.
 contract ALighterLiveTest is Test {
-    /// @notice A live funded Rigoblock pool on LighterEVM devnet (chain 19529) with a Core
-    ///  account and an open perp position. Re-created after the devnet 1.1.0 reset (create tx
-    ///  0xf336c9335af1236291b319120c1470e664b39b5e1adb9dbd5075ab45033ddf4a); the NAV exactness
-    ///  test skips while the pool controls no Core account (i.e. until it is funded with USDC).
-    address internal constant TESTER_POOL = 0x0CD1eb6ACc12F24aD190a2708a7FEe3f23389adc;
+    /// @notice A live funded Rigoblock pool on LighterEVM devnet (chain 19529) with a Core account.
+    ///  Re-created after the devnet 1.3.0 reset and funded with 100 wUSDC; 50 wUSDC was deposited
+    ///  to Core by scripts/lighter/setup_devnet.ts.
+    address internal constant TESTER_POOL = 0xDfd37B9CB3Fe398cff586e4eC94D4471e52ACF46;
 
     function setUp() public {
         // Chain guard: this suite is written against the LighterEVM devnet (chain 19529). A

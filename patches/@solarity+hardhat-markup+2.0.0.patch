@@ -1,3 +1,16 @@
+diff --git a/node_modules/@solarity/hardhat-markup/package.json b/node_modules/@solarity/hardhat-markup/package.json
+index 9e86233..f0e62cf 100644
+--- a/node_modules/@solarity/hardhat-markup/package.json
++++ b/node_modules/@solarity/hardhat-markup/package.json
+@@ -46,7 +46,7 @@
+     "@nomicfoundation/hardhat-utils": "3.0.0",
+     "@nomicfoundation/hardhat-zod-utils": "3.0.0",
+     "json2md": "2.0.2",
+-    "lodash": "4.17.21",
++    "lodash": "4.18.1",
+     "prettier": "3.5.1",
+     "prettier-plugin-solidity": "1.4.2",
+     "solidity-ast": "0.4.59",
 diff --git a/node_modules/@solarity/hardhat-markup/dist/src/parser/Parser.js b/node_modules/@solarity/hardhat-markup/dist/src/parser/Parser.js
 index e74a4ae..55f794e 100644
 --- a/node_modules/@solarity/hardhat-markup/dist/src/parser/Parser.js

@@ -16,8 +16,8 @@ library LighterConstants {
     /// @notice EvmToCoreEntrypoint predeploy: user-facing Core account/order writes.
     address internal constant CORE_ENTRYPOINT = 0x6600000000000000000000000000000000000009;
 
-    /// @notice USDC token on LighterEVM (protocol-linked representation, devnet).
-    address internal constant USDC = 0xf2A5728d366c6d0f764Af612cD47F3608E2B4d5B;
+    /// @notice Bridged USDC (wUSDC) on LighterEVM devnet 1.3.0.
+    address internal constant USDC = 0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a;
 
     /// @notice USDC asset index in LighterCore (devnet).
     uint32 internal constant USDC_ASSET_INDEX = 3;

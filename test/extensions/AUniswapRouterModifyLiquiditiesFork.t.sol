@@ -42,6 +42,7 @@ import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionMa
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 
 import {DeploymentParams, Extensions, EAppsParams} from "../../contracts/protocol/types/DeploymentParams.sol";
+import {NetAssetsValue} from "../../contracts/protocol/types/NavComponents.sol";
 
 /// @dev Test-local error used to assert raw custom-error propagation from the posm call.
 interface IPosmCustomError {
@@ -710,22 +711,16 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         assertEq(remainingIds[1], firstTokenId + 1, "second remaining id must be the middle one");
     }
 
-    /// @notice Ports "position should be included in nav calculations". The TS test asserted a
-    ///         specific NAV-inflated unitary value produced by a mock posm that credited the
-    ///         position without pulling tokens; here the fork-native equivalent is asserted: the
-    ///         mint is NAV-neutral (tokens move from wallet into the position at the same oracle
-    ///         valuation), and simulating the mock's "funds returned without burn" — tokens back
-    ///         in the wallet while the position is still held — inflates NAV per share by
-    ///         approximately the position value share, proving positions are counted in NAV.
+    /// @notice Ports "position should be included in nav calculations" using exact accounting:
+    ///         the NAV delta must equal the TWAP-valued position minus the tokens pulled from the
+    ///         wallet. Returning those wallet funds without burning the position must add their
+    ///         value again. Neither assertion depends on spot/TWAP proximity.
     function test_ModifyLiquidities_PositionIncludedInNavCalculations() public {
         _ensureWethUsdcPool();
 
-        // Rigoblock values only active tokens, so the free-dealt USDC wallet balance counts in
-        // NAV only after a mint activates USDC; the baseline is taken after this first mint,
-        // exactly like the post-mint value of the measured mint below
+        // Activate USDC and establish a baseline that already includes an LP position.
         _mintWethUsdcPosition(TICK_LOWER, TICK_UPPER, 1e12);
-
-        uint256 unitaryValueBefore = _navNeutralBaseline();
+        NetAssetsValue memory navBefore = ISmartPoolActions(pool).updateUnitaryValue();
         uint256 totalSupply = ISmartPoolState(pool).totalSupply();
 
         uint256 wethBalanceBefore = IERC20(WETH).balanceOf(pool);
@@ -744,53 +739,55 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         assertEq(activeTokens.length, 1, "USDC must be activated by the position");
         assertEq(activeTokens[0], USDC, "the activated token must be USDC");
 
-        // the mint moves tokens from the wallet into the position; both sides are valued by the
-        // oracle, but the position's underlying amounts are set by the UniV4 pool spot price while
-        // EOracle values them at the BackGeoOracle TWAP, so NAV per share drifts by the TWAP/spot
-        // divergence at the pinned fork block (~0.05% of NAV per share at ARB_BLOCK). The bound
-        // below is 0.1% of NAV per share (unitaryValueBefore / 1000), twice the observed
-        // divergence, leaving headroom for block-pin drift without hiding real regressions.
-        uint256 unitaryValueAfterMint = _navNeutralBaseline();
-        assertApproxEqAbs(
-            unitaryValueAfterMint,
-            unitaryValueBefore,
-            unitaryValueBefore / 1000, // 0.1% of NAV per share: TWAP/spot divergence bound
-            "NAV per share must be neutral across the mint"
-        );
-
-        // simulate the mock's funds-returned-without-burn: the wallet regains the pulled tokens
-        // while the position is still held
-        deal(WETH, pool, wethBalanceBefore);
-        deal(USDC, pool, usdcBalanceBefore);
-
-        ISmartPoolActions(pool).updateUnitaryValue();
-        uint256 unitaryValueAfterDuplication = ISmartPoolState(pool).getPoolTokens().unitaryValue;
-
-        // expected inflation: the measured position's underlying amounts valued at the same
-        // oracle cross price EApps uses, converted to base token
-        int24 twapWeth = IEOracle(pool).getTwap(WETH);
-        int24 twapUsdc = IEOracle(pool).getTwap(USDC);
-        uint160 crossPrice = TickMath.getSqrtPriceAtTick(twapUsdc - twapWeth);
         (uint256 positionWeth, uint256 positionUsdc) = LiquidityAmounts.getAmountsForLiquidity(
-            crossPrice,
+            TickMath.getSqrtPriceAtTick(IEOracle(pool).getTwap(USDC) - IEOracle(pool).getTwap(WETH)),
             TickMath.getSqrtPriceAtTick(TICK_LOWER),
             TickMath.getSqrtPriceAtTick(TICK_UPPER),
             1e13
         );
-        uint256 positionValue = positionWeth +
-            uint256(IEOracle(pool).convertTokenAmount(USDC, int256(positionUsdc), WETH));
-        uint256 expectedIncrease = (positionValue * 1e18) / totalSupply;
 
+        NetAssetsValue memory navAfterMint = ISmartPoolActions(pool).updateUnitaryValue();
+        int256 expectedNetTotalValue = int256(navBefore.netTotalValue) +
+            int256(positionWeth) -
+            int256(pulledWeth) +
+            IEOracle(pool).convertTokenAmount(USDC, int256(positionUsdc) - int256(pulledUsdc), WETH);
+        assertGt(expectedNetTotalValue, 0, "expected NAV must remain positive");
+        assertApproxEqAbs(
+            navAfterMint.netTotalValue,
+            uint256(expectedNetTotalValue),
+            2,
+            "NAV must equal the prior NAV plus position value minus pulled wallet value"
+        );
+        assertEq(
+            navAfterMint.unitaryValue,
+            (navAfterMint.netTotalValue * 1e18) / totalSupply,
+            "NAV per share must derive exactly from net total value"
+        );
+
+        // Simulate the mock's funds-returned-without-burn: the wallet regains the pulled tokens
+        // while the position is still held.
+        deal(WETH, pool, wethBalanceBefore);
+        deal(USDC, pool, usdcBalanceBefore);
+
+        NetAssetsValue memory navAfterDuplication = ISmartPoolActions(pool).updateUnitaryValue();
+        int256 expectedDuplicatedNetTotalValue = int256(navAfterMint.netTotalValue) +
+            int256(pulledWeth) +
+            IEOracle(pool).convertTokenAmount(USDC, int256(pulledUsdc), WETH);
         assertGt(
-            unitaryValueAfterDuplication,
-            unitaryValueAfterMint,
+            navAfterDuplication.unitaryValue,
+            navAfterMint.unitaryValue,
             "double-counted position must inflate NAV per share"
         );
-        assertApproxEqRel(
-            unitaryValueAfterDuplication,
-            unitaryValueAfterMint + expectedIncrease,
-            0.02e18,
-            "NAV must increase by approximately the position value share"
+        assertApproxEqAbs(
+            navAfterDuplication.netTotalValue,
+            uint256(expectedDuplicatedNetTotalValue),
+            2,
+            "NAV must increase by exactly the restored wallet value"
+        );
+        assertEq(
+            navAfterDuplication.unitaryValue,
+            (navAfterDuplication.netTotalValue * 1e18) / totalSupply,
+            "duplicated NAV per share must derive exactly from net total value"
         );
 
         assertEq(IEApps(pool).getUniV4TokenIds()[1], tokenId, "tracked tokenId must match");
@@ -1127,13 +1124,6 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         bytes[] memory params = new bytes[](1);
         params[0] = abi.encode(currency);
         return abi.encode(actions, params);
-    }
-
-    /// @dev Recomputes and returns the stored unitary value, so the baseline includes the LP
-    ///      position and the free-dealt USDC exactly like the post-mint value does.
-    function _navNeutralBaseline() private returns (uint256 unitaryValue) {
-        ISmartPoolActions(pool).updateUnitaryValue();
-        unitaryValue = ISmartPoolState(pool).getPoolTokens().unitaryValue;
     }
 
     function _logMintGas(address ethPool, string memory label) private returns (uint256 gasUsed) {

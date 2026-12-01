@@ -33,6 +33,31 @@
       }
     ]
   },
+  "RigoblockGovernanceFactory": {
+    "initSkeletonHash": "0x402db8acda9e16d8a69d8537713cdf31a6a063064e6700f4289682944278777f",
+    "initGaps": [
+      {
+        "offset": 6300,
+        "blob": "a2646970667358221220b46548fd0886cca68ec07b40b37c6d687a9b39ebefe4fc50ce2a0f50e26277ab64736f6c63430008110033"
+      },
+      {
+        "offset": 6364,
+        "blob": "a26469706673582212200114d65018832463a479fb84d03b352d431ea4fcb18714a47998250420e8d80164736f6c63430008110033"
+      }
+    ],
+    "solcVersion": "0.8.17",
+    "deployedSkeletonHash": "0x27b7f25328bea034367d125e4cc3110de0318f118725c562c88ad9dc2bacff88",
+    "deployedGaps": [
+      {
+        "offset": 6236,
+        "blob": "a2646970667358221220b46548fd0886cca68ec07b40b37c6d687a9b39ebefe4fc50ce2a0f50e26277ab64736f6c63430008110033"
+      },
+      {
+        "offset": 6300,
+        "blob": "a26469706673582212200114d65018832463a479fb84d03b352d431ea4fcb18714a47998250420e8d80164736f6c63430008110033"
+      }
+    ]
+  },
   "RigoblockPoolProxyFactory": {
     "initSkeletonHash": "0x4f0e2cbfdb89819d9b6e1740fcc337be319923afd4e65d4a16f0922ec1c5e07d",
     "initGaps": [
@@ -58,30 +83,22 @@
       }
     ]
   },
-  "RigoblockGovernanceFactory": {
-    "initSkeletonHash": "0x402db8acda9e16d8a69d8537713cdf31a6a063064e6700f4289682944278777f",
+  "RigoblockPoolProxy": {
+    "initSkeletonHash": "0xcc9d3b6f6bca207ce635d3a8613590077db0d2ed7330546ae9021c7c49d468b6",
     "initGaps": [
       {
-        "offset": 6300,
-        "blob": "a2646970667358221220b46548fd0886cca68ec07b40b37c6d687a9b39ebefe4fc50ce2a0f50e26277ab64736f6c63430008110033"
-      },
-      {
-        "offset": 6364,
-        "blob": "a26469706673582212200114d65018832463a479fb84d03b352d431ea4fcb18714a47998250420e8d80164736f6c63430008110033"
+        "offset": 1484,
+        "blob": "a26469706673582212200f74c83651b80afff3529310debe8504f073a23e59eec106c535ef5765dd152e64736f6c63430008110033"
       }
     ],
-    "deployedSkeletonHash": "0x27b7f25328bea034367d125e4cc3110de0318f118725c562c88ad9dc2bacff88",
+    "solcVersion": "0.8.17",
+    "deployedSkeletonHash": "0x0fbdf0c356561f82f2af600bd32010543ed2133dbb0689da231645d12a1052e4",
     "deployedGaps": [
       {
-        "offset": 6236,
-        "blob": "a2646970667358221220b46548fd0886cca68ec07b40b37c6d687a9b39ebefe4fc50ce2a0f50e26277ab64736f6c63430008110033"
-      },
-      {
-        "offset": 6300,
-        "blob": "a26469706673582212200114d65018832463a479fb84d03b352d431ea4fcb18714a47998250420e8d80164736f6c63430008110033"
+        "offset": 164,
+        "blob": "a26469706673582212200f74c83651b80afff3529310debe8504f073a23e59eec106c535ef5765dd152e64736f6c63430008110033"
       }
-    ],
-    "solcVersion": "0.8.17"
+    ]
   },
   "RigoblockGovernanceProxy": {
     "initSkeletonHash": "0x615d4e548e901a142f70a6badae024f559b908f940d87d553afcbc918e9fed8d",
