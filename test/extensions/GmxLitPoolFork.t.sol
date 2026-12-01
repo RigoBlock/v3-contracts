@@ -155,8 +155,8 @@ contract GmxLitPoolFork is Test {
         if (!IAuthority(AUTHORITY).isWhitelister(authorityOwner)) {
             IAuthority(AUTHORITY).setWhitelister(authorityOwner, true);
         }
-        _addMethodForceUpdate(IAGmxV2.createIncreaseOrder.selector);
-        _addMethodForceUpdate(IAGmxV2.createDecreaseOrder.selector);
+        _addMethodForceUpdate(IAGmxV2.createOrder.selector);
+        _addMethodForceUpdate(IAGmxV2.createOrder.selector);
         _addMethodForceUpdate(IAGmxV2.updateOrder.selector);
         _addMethodForceUpdate(IAGmxV2.cancelOrder.selector);
         _addMethodForceUpdate(IAGmxV2.claimFundingFees.selector);
@@ -254,7 +254,7 @@ contract GmxLitPoolFork is Test {
         vm.startPrank(poolOwner);
         IERC20(ARB_WETH).approve(pool, 5 ether);
         ISmartPoolActions(pool).mint(poolOwner, 5 ether, 0);
-        orderKey = IAGmxV2(pool).createIncreaseOrder(_litIncreaseParams());
+        orderKey = IAGmxV2(pool).createOrder(_litIncreaseParams());
         vm.stopPrank();
 
         _executeOrder(orderKey);

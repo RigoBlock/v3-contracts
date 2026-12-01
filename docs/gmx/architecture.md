@@ -26,7 +26,7 @@ address private immutable _adapter;  // = address(this) at deploy time
 ### Create Increase Order
 
 ```
-1. Pool owner calls createIncreaseOrder(params)
+1. Pool owner calls createOrder(params)
 2. Adapter validates:
    - `MixinFallback` routes call via `delegatecall` only if `msg.sender == pool().owner`; non-owners are `staticcall`ed
    - position count < 32 (`error MaxGmxPositionsReached()` in `GmxAdapterLib`)
@@ -40,9 +40,44 @@ address private immutable _adapter;  // = address(this) at deploy time
 5. GMX keeper executes at next oracle update → position opened in DataStore
 ```
 
+### Supported Order Types
+
+The adapter supports `MarketIncrease`, `MarketDecrease`, `LimitDecrease`, and `StopLossDecrease`.
+Limit decreases already preserve `triggerPrice`, `validFromTime`, `autoCancel`, and callback settings,
+and transfer only the execution fee, so they require no custom collateral-escrow handling.
+
+`LimitIncrease` is a newer GMX order type and is **not currently supported** by the adapter. It may
+be supported in the future with custom handling for its trigger price, validity window, and
+auto-cancel behavior. There is no NAV limitation: pending limit-increase collateral and execution
+fees are already accounted for by `GmxLib`, but the adapter must not erase those limit-specific
+fields when constructing the order.
+
+### Callback Design
+
+Increase orders set `callbackContract = address(0)` and `callbackGasLimit = 0`: collateral, market,
+and PnL tokens are already tracked at admission, and increases produce no price-impact rebate to
+record. This avoids unnecessary execution-fee gas. The pool is nevertheless saved as GMX's callback
+contract when that mapping has changed, so liquidation and ADL orders can call the pool later.
+Decrease orders set the pool as callback because closes can produce claimable-collateral rebates
+that must be recorded in pool storage.
+
+Collateral is tracked at increase admission, valued by `GmxLib` while the order is pending, and then
+valued either as an executed position or again as wallet funds after cancellation/refund. GMX invokes
+`afterOrderExecution` inside `try/catch` and emits `AfterOrderExecutionError` instead of reverting the
+order. A callback can therefore fail because of insufficient callback gas, malformed event data, or
+an extension/Reader failure. In that case the extension never records the rebate key, so that rebate
+is omitted from NAV until the operator reconstructs and claims it off-chain; merely pre-tracking the
+market does not recover the missing key. This is an accepted Low-severity limitation also covered in
+`security.md`.
+
+`claimFundingFees` can remove a tracked market between creation and keeper execution because it only
+checks executed positions and outstanding funding. A later execution callback adds the market back.
+The fork tests cover pending-order NAV, execution/refund paths, repeat saved-callback writes,
+market pruning/re-addition, and GMX's non-reverting callback-error behavior.
+
 ### Execution Fee Auto-Computation
 
-All three order entry points (`createIncreaseOrder`, `createDecreaseOrder`, `updateOrder`) compute the execution fee on-chain via `GmxAdapterLib.computeExecutionFee`. No fee parameter is required from callers.
+The order entry points (`createOrder`, `updateOrder`) compute the execution fee on-chain via `GmxAdapterLib.computeExecutionFee`. No fee parameter is required from callers.
 
 ```
 fee = adjustedGasLimit × tx.gasprice
@@ -104,7 +139,7 @@ Note: `getAccountPositionCount` is an internal library function (`PositionStoreU
 
 ## Token Tracking
 
-`_trackToken(initialCollateralToken)` is called at `createIncreaseOrder` time. This registers the collateral token in the pool's active-tokens set so it is visible to NAV computation when the position is eventually settled (keeper sends collateral + PnL to the pool as ERC-20 tokens).
+`_trackToken(initialCollateralToken)` is called at `createOrder` time. This registers the collateral token in the pool's active-tokens set so it is visible to NAV computation when the position is eventually settled (keeper sends collateral + PnL to the pool as ERC-20 tokens).
 
 **Why `decreasePositionSwapType` is forced to `NoSwap`:**
 
@@ -122,7 +157,7 @@ WETH (`GmxLib.WRAPPED_NATIVE`) is excluded from `_trackToken` because the pool's
 
 ## Position Limit
 
-The adapter enforces a maximum of 32 concurrent GMX positions per pool (`_MAX_GMX_POSITIONS`). This is checked before every `createIncreaseOrder`:
+The adapter enforces a maximum of 32 concurrent GMX positions per pool (`_MAX_GMX_POSITIONS`). This is checked before every `createOrder`:
 
 ```solidity
 function _assertPositionLimitNotReached() private view {
@@ -156,7 +191,7 @@ This is correct by design:
   and by the pool's Authority routing (only registered on Arbitrum Authority).
 
 The **real multi-chain boundary** is the app-activation gate in `EApps`/`GmxLib`:
-because `GMX_V2_POSITIONS` is only set when `createIncreaseOrder` runs (which
+because `GMX_V2_POSITIONS` is only set when `createOrder` runs (which
 requires the adapter to be deployed and registered in Authority), pools on
 non-Arbitrum chains never have this bit set and `GmxLib` is never invoked.
 
@@ -165,7 +200,7 @@ non-Arbitrum chains never have this bit set and `GmxLib` is never invoked.
 When a position is created, GMX is registered as an **active application** in the pool's app registry:
 
 ```solidity
-// In AGmxV2.createIncreaseOrder, after the order is submitted:
+// In AGmxV2.createOrder, after the order is submitted:
 StorageLib.activeApplications().storeApplication(uint256(Applications.GMX_V2_POSITIONS));
 ```
 
@@ -180,7 +215,7 @@ Rigoblock's protocol rule: tokens are added to `activeTokensSet` when they
 **enter** the pool (via `StorageLib.activeTokensSet().addUnique(...)`), not when
 they leave.
 
-**`createIncreaseOrder` ALWAYS calls `_trackToken`** on the collateral token.
+**`createOrder` ALWAYS calls `_trackToken`** on the collateral token.
 Although tokens are canonically tracked when they enter the pool, a token can sit
 in the pool wallet without being in `activeTokensSet` if it arrived via a direct
 external transfer rather than a swap adapter. GMX closes positions via keeper
@@ -209,7 +244,7 @@ a feedless token in any of them is a hard revert, not a silent exclusion.
 
 **Ungated paths must be pre-tracked.** The PnL token can arrive WITHOUT any
 adapter call (keeper-driven closes/liquidations), which is why
-`createIncreaseOrder` tracks it at admission, alongside `address(0)` when collateral or directional
+`createOrder` tracks it at admission, alongside `address(0)` when collateral or directional
 PnL is WETH, because either token can be unwrapped by keeper-created liquidation/ADL orders.
 `EGmxCallback.afterOrderExecution` records claimable-collateral keys and markets, while `receive()`
 only accepts native currency: neither activates native ETH in the pool's active-token set. In
@@ -281,9 +316,9 @@ General adapter pitfalls live in AGENTS.md.
 
 1. **`ARBITRUM_CHAIN_ID` lives in `GmxConstants`** — `GmxConstants.ARBITRUM_CHAIN_ID` is the single canonical constant. `AGmxV2` imports it from `GmxConstants`. Never define a duplicate `_ARBITRUM_CHAIN_ID` in the adapter or elsewhere.
 
-2. **No chain-ID guard in `GmxLib.getGmxPositionBalances`** — The real guard is the app-activation bit (`GMX_V2_POSITIONS`), set only via `AGmxV2.createIncreaseOrder`, which is constructor-guarded to Arbitrum. A `block.chainid` check inside `GmxLib` is redundant and hides the real guard. Do not add one.
+2. **No chain-ID guard in `GmxLib.getGmxPositionBalances`** — The real guard is the app-activation bit (`GMX_V2_POSITIONS`), set only via `AGmxV2.createOrder`, which is constructor-guarded to Arbitrum. A `block.chainid` check inside `GmxLib` is redundant and hides the real guard. Do not add one.
 
-3. **Always call `_trackToken` on collateral in `createIncreaseOrder`** — See Token Tracking section above. The call is idempotent for normal flows and essential for the external-transfer edge case.
+3. **Always call `_trackToken` on collateral in `createOrder`** — See Token Tracking section above. The call is idempotent for normal flows and essential for the external-transfer edge case.
 
 4. **Realized P&L tests require mocking oracle BEFORE `_executeOrder`** — `_executeOrder` routes to Chainlink then calls the keeper. Mock the Chainlink price feed BEFORE calling `_executeOrder` so the keeper executes at the mocked price. `_executeOrder` calls `vm.clearMockedCalls()` at the end — cleanup is automatic. Mocking only for the `updateUnitaryValue` call after close validates NAV display, not that any profit was actually realized.
 

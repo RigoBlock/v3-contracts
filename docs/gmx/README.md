@@ -11,7 +11,7 @@ The GMX v2 integration allows Rigoblock pool owners to trade perpetual futures v
 ```
 Pool Owner → SmartPool.fallback()
               ↓ delegatecall (via Authority adapter registry)
-           AGmxV2.createIncreaseOrder()
+           AGmxV2.createOrder()
               ↓ direct call
            GMX ExchangeRouter.createOrder()
               ↓ transfers collateral to OrderVault
@@ -56,7 +56,7 @@ and `release_2.2.1` branches lack the final capped-PnL fields, while `2026-10-23
 alone is only the address reference, not a substitute for the source pin.
 
 **USDG markets:** GMX prices USDG, but the Rigoblock pool oracle currently has no USDG conversion
-path, so `createIncreaseOrder` rejects them with `TokenPriceFeedDoesNotExist`. There is no
+path, so `createOrder` rejects them with `TokenPriceFeedDoesNotExist`. There is no
 hard-coded market block: once a USDG feed is initialized, direct USDG-collateral orders use the
 existing dynamic feed checks and NAV conversion. GMX's USDC/USDG pool is **swap-only**, not a
 Rigoblock perp market: it appears only as collateral-conversion `swapPath` when entering or leaving

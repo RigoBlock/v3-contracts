@@ -15,7 +15,7 @@ The GMX adapter runs via `delegatecall` in the pool's context. The pool is a mul
 
 ### Pool Owner Only
 
-All order operations (`createIncreaseOrder`, `createDecreaseOrder`, `cancelOrder`, `updateOrder`, `claimFundingFees`, `claimCollateral`) are restricted to the pool owner by `MixinFallback`.
+All order operations (`createOrder`, `cancelOrder`, `updateOrder`, `claimFundingFees`, `claimCollateral`) are restricted to the pool owner by `MixinFallback`.
 
 There is **no** `onlyPoolOwner` modifier inside the adapter. The protection is in the pool's `MixinFallback.fallback()`, which routes adapter calls based on caller identity:
 
@@ -85,10 +85,10 @@ if (executionFee > _MAX_EXECUTION_FEE) revert ExecutionFeeExceedsMax();
 
 ### Position Count Limit
 
-Unbounded positions would make GMX Reader calls prohibitively expensive in the NAV loop. The adapter enforces a **32 unique-position cap** at `createIncreaseOrder` time via `GmxAdapterLib.assertPositionLimitNotReached`:
+Unbounded positions would make GMX Reader calls prohibitively expensive in the NAV loop. The adapter enforces a **32 unique-position cap** at `createOrder` time via `GmxAdapterLib.assertPositionLimitNotReached`:
 
 ```solidity
-// GmxAdapterLib.assertPositionLimitNotReached (called from createIncreaseOrder only)
+// GmxAdapterLib.assertPositionLimitNotReached (called from createOrder only)
 //
 // If a matching position already exists (same market + collateralToken + isLong),
 // this is an increase — no new slot is consumed, the check is skipped.
@@ -135,7 +135,7 @@ This limit does **not** apply to keeper-triggered liquidation or ADL callbacks. 
 Because decrease-order execution fees are now counted, a pending decrease no longer creates a temporary NAV gap for the fee portion.
 
 **Pending-order race condition (acknowledged, not fixed):**  
-`createIncreaseOrder` checks the count of _executed_ positions at call time. Multiple `createIncreaseOrder` calls before any keeper execution can in theory queue more than 32 orders. However:
+`createOrder` checks the count of _executed_ positions at call time. Multiple `createOrder` calls before any keeper execution can in theory queue more than 32 orders. However:
 
 1. Each call transfers real collateral from the pool (the pool owner is spending pool funds).
 2. Once executed, all resulting positions are unconditionally included in NAV via the unbounded read.

@@ -61,6 +61,7 @@ import {GmxCallbackLib} from "../../contracts/protocol/libraries/GmxCallbackLib.
 import {GmxLib} from "../../contracts/protocol/libraries/GmxLib.sol";
 import {Order} from "gmx-synthetics/order/Order.sol";
 import {IBaseOrderUtils} from "gmx-synthetics/order/IBaseOrderUtils.sol";
+import {CallbackUtils} from "gmx-synthetics/callback/CallbackUtils.sol";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AGmxV2ForkTest
@@ -103,7 +104,7 @@ contract AGmxV2ForkTest is Test {
     uint256 private constant GMX_USD = 1e30;
 
     /// @dev Gas forwarded to the GMX callback extension on decrease-order callbacks.
-    ///  Must match the _CALLBACK_GAS_LIMIT constant in AGmxV2.
+    ///  Must match GmxAdapterLib.CALLBACK_GAS_LIMIT.
     uint256 private constant CALLBACK_GAS_LIMIT = 500_000;
 
     address private constant GMX_ROLE_STORE = Constants.ARB_GMX_ROLE_STORE;
@@ -137,6 +138,7 @@ contract AGmxV2ForkTest is Test {
     );
     event TrackedMarketRemoved(address indexed market);
     event ClaimableCollateralRemoved(bytes32 indexed claimableCollateralKey);
+    event AfterOrderExecutionError(bytes32 key, Order.Props order);
 
     // =========================================================================
     // State
@@ -227,8 +229,8 @@ contract AGmxV2ForkTest is Test {
         if (!IAuthority(AUTHORITY).isWhitelister(authorityOwner)) {
             IAuthority(AUTHORITY).setWhitelister(authorityOwner, true);
         }
-        _addMethodForceUpdate(IAGmxV2.createIncreaseOrder.selector);
-        _addMethodForceUpdate(IAGmxV2.createDecreaseOrder.selector);
+        _addMethodForceUpdate(IAGmxV2.createOrder.selector);
+        _addMethodForceUpdate(IAGmxV2.createOrder.selector);
         _addMethodForceUpdate(IAGmxV2.updateOrder.selector);
         _addMethodForceUpdate(IAGmxV2.cancelOrder.selector);
         _addMethodForceUpdate(IAGmxV2.claimFundingFees.selector);
@@ -265,7 +267,7 @@ contract AGmxV2ForkTest is Test {
     function test_DirectCallReverts() public {
         IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
         vm.expectRevert(IAGmxV2.DirectCallNotAllowed.selector);
-        agmxV2.createIncreaseOrder(p);
+        agmxV2.createOrder(p);
     }
 
     /// @notice Increase orders must NOT set a per-order callback (it wastes execution-fee gas),
@@ -277,7 +279,7 @@ contract AGmxV2ForkTest is Test {
         emit TrackedMarketAdded(p.addresses.market);
 
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        bytes32 orderKey = IAGmxV2(pool).createOrder(p);
 
         ReaderUtils.OrderInfo[] memory orders = Reader(GMX_READER).getAccountOrders(
             DataStore(GMX_DATA_STORE),
@@ -308,7 +310,7 @@ contract AGmxV2ForkTest is Test {
 
         IBaseOrderUtils.CreateOrderParams memory p = _defaultDecreaseParams();
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createDecreaseOrder(p);
+        bytes32 orderKey = IAGmxV2(pool).createOrder(p);
 
         ReaderUtils.OrderInfo[] memory orders = Reader(GMX_READER).getAccountOrders(
             DataStore(GMX_DATA_STORE),
@@ -324,12 +326,64 @@ contract AGmxV2ForkTest is Test {
         assertEq(order.numbers.callbackGasLimit, CALLBACK_GAS_LIMIT, "decrease callbackGasLimit mismatch");
         assertEq(orderKey, orders[orders.length - 1].orderKey, "returned order key must match stored order");
 
-        // The saved callback contract is re-registered on every order to cover markets
-        // that may not have been increased through this adapter.
+        // The saved callback is registered when missing or different, including markets opened
+        // through another adapter or an earlier GMX deployment.
         bytes32 savedCallbackKey = keccak256(
             abi.encode(keccak256(abi.encode("SAVED_CALLBACK_CONTRACT")), pool, p.addresses.market)
         );
         assertEq(IDataStore(GMX_DATA_STORE).getAddress(savedCallbackKey), pool, "saved callback must be pool");
+    }
+
+    function test_CreateOrder_SkipsSavedCallbackWriteWhenAlreadySet() public {
+        IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
+        vm.expectCall(
+            GMX_EXCHANGE_ROUTER,
+            abi.encodeWithSelector(ExchangeRouter.setSavedCallbackContract.selector, p.addresses.market, pool),
+            1
+        );
+
+        vm.startPrank(poolOwner);
+        IAGmxV2(pool).createOrder(p);
+        IAGmxV2(pool).createOrder(p);
+        vm.stopPrank();
+    }
+
+    function test_TrackedMarket_CanBePrunedAndReaddedAroundExecution() public {
+        IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
+        vm.prank(poolOwner);
+        IAGmxV2(pool).createOrder(p);
+
+        address[] memory markets = new address[](1);
+        markets[0] = p.addresses.market;
+        address[] memory tokens = new address[](1);
+        tokens[0] = ARB_WETH;
+
+        vm.expectEmit(true, false, false, false);
+        emit TrackedMarketRemoved(p.addresses.market);
+        vm.prank(poolOwner);
+        IAGmxV2(pool).claimFundingFees(markets, tokens, address(this));
+
+        vm.expectEmit(true, false, false, false);
+        emit TrackedMarketAdded(p.addresses.market);
+        _simulateGmxCallback(p.addresses.market);
+    }
+
+    function test_GmxCallbackFailure_EmitsErrorWithoutReverting() public {
+        Order.Props memory order;
+        order.addresses.account = pool;
+        order.addresses.market = GMX_ETH_USD_MARKET;
+        order.addresses.callbackContract = pool;
+        order.numbers.orderType = Order.OrderType.MarketDecrease;
+        order.numbers.callbackGasLimit = CALLBACK_GAS_LIMIT;
+        vm.mockCallRevert(
+            GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, GMX_ETH_USD_MARKET),
+            abi.encode("market read failed")
+        );
+
+        vm.expectEmit(false, false, false, false);
+        emit AfterOrderExecutionError(bytes32(0), order);
+        CallbackUtils.afterOrderExecution(bytes32(0), order, _emptyEventData());
     }
 
     // =========================================================================
@@ -342,7 +396,7 @@ contract AGmxV2ForkTest is Test {
 
         IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        bytes32 orderKey = IAGmxV2(pool).createOrder(p);
 
         // some non-zero key was returned
         assertTrue(orderKey != bytes32(0), "order key must be non-zero");
@@ -361,10 +415,34 @@ contract AGmxV2ForkTest is Test {
         console2.log("Increase order key:", vm.toString(orderKey));
     }
 
-    /// @notice After createIncreaseOrder the GMX_V2_POSITIONS application bit is set.
+    /// @notice Non-WETH collateral must not be included in the pool's WETH funding requirement.
+    function test_CreateIncreaseOrder_UsdcCollateral_TransfersOnlyExecutionFeeAsWeth() public {
+        IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
+        p.addresses.initialCollateralToken = ARB_USDC;
+        p.numbers.initialCollateralDeltaAmount = 1_000e6;
+        uint256 executionFee = GmxAdapterLib.computeExecutionFee(true);
+        uint256 wethBefore = IERC20(ARB_WETH).balanceOf(pool);
+        uint256 usdcBefore = IERC20(ARB_USDC).balanceOf(pool);
+
+        vm.prank(poolOwner);
+        IAGmxV2(pool).createOrder(p);
+
+        assertEq(
+            wethBefore - IERC20(ARB_WETH).balanceOf(pool),
+            executionFee,
+            "only the execution fee may be deducted as WETH"
+        );
+        assertEq(
+            usdcBefore - IERC20(ARB_USDC).balanceOf(pool),
+            1_000e6,
+            "the full USDC collateral must be transferred separately"
+        );
+    }
+
+    /// @notice After createOrder the GMX_V2_POSITIONS application bit is set.
     function test_CreateIncreaseOrder_ActivatesGmxApplication() public {
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         uint256 packed = ISmartPoolState(pool).getActiveApplications();
         uint256 flag = 1 << uint256(Applications.GMX_V2_POSITIONS);
@@ -376,7 +454,7 @@ contract AGmxV2ForkTest is Test {
         uint256 wethBefore = IERC20(ARB_WETH).balanceOf(pool);
 
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         uint256 wethAfterCreate = IERC20(ARB_WETH).balanceOf(pool);
 
@@ -441,7 +519,7 @@ contract AGmxV2ForkTest is Test {
         IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
 
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(p);
+        IAGmxV2(pool).createOrder(p);
 
         address[] memory markets = new address[](1);
         markets[0] = p.addresses.market;
@@ -461,7 +539,7 @@ contract AGmxV2ForkTest is Test {
         IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
 
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        bytes32 orderKey = IAGmxV2(pool).createOrder(p);
 
         // Execute the order to create an open position.
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
@@ -514,7 +592,7 @@ contract AGmxV2ForkTest is Test {
         p.numbers.sizeDeltaUsd = SIZE_DELTA_USD / 2;
 
         vm.prank(poolOwner);
-        bytes32 decreaseKey = IAGmxV2(pool).createDecreaseOrder(p);
+        bytes32 decreaseKey = IAGmxV2(pool).createOrder(p);
 
         _executeOrder(decreaseKey, GMX_ETH_USD_MARKET);
 
@@ -769,7 +847,7 @@ contract AGmxV2ForkTest is Test {
     function test_EApps_NoPositions_ReturnsEmptyBalances() public {
         // Enable the GMX app bit
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         uint256 packed = ISmartPoolState(pool).getActiveApplications();
 
@@ -804,7 +882,7 @@ contract AGmxV2ForkTest is Test {
     // Tests — access control
     // =========================================================================
 
-    /// @notice A non-owner account cannot call createIncreaseOrder.
+    /// @notice A non-owner account cannot call createOrder.
     function test_NonOwner_CannotCreateIncreaseOrder() public {
         address attacker = makeAddr("attacker");
         IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
@@ -812,14 +890,14 @@ contract AGmxV2ForkTest is Test {
         // The pool's Authority routing will revert — exact error depends on pool version,
         // but we just need confirmation that the call reverts.
         vm.expectRevert();
-        IAGmxV2(pool).createIncreaseOrder(p);
+        IAGmxV2(pool).createOrder(p);
     }
 
     /// @notice A non-owner account cannot cancel an order.
     function test_NonOwner_CannotCancelOrder() public {
         // Create the order as pool owner so we have a valid key
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         address attacker = makeAddr("attacker");
         vm.prank(attacker);
@@ -844,7 +922,7 @@ contract AGmxV2ForkTest is Test {
 
         // Open a leveraged position
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         // After creating the order, pool still holds 0 market tokens.
         // The position is tracked as a bytes32 key in GMX DataStore, NOT as an ERC-20 balance.
@@ -868,7 +946,7 @@ contract AGmxV2ForkTest is Test {
     ///   the pool's active-tokens set (so it is valued in NAV when returned).
     function test_CollateralToken_IsTrackedInActivePools() public {
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         // EOracle.hasPriceFeed should return true for WETH (it is the base token / wrapped native)
         // The _trackToken call inside the adapter uses addUnique which skips base token.
@@ -877,12 +955,12 @@ contract AGmxV2ForkTest is Test {
     }
 
     /// @notice For a short position whose collateral token differs from the directional PnL
-    ///   token, createIncreaseOrder proactively registers the PnL token in activeTokensSet.
+    ///   token, createOrder proactively registers the PnL token in activeTokensSet.
     ///   This ensures proceeds from profitable closes (including keeper-driven liquidations)
     ///   are visible to NAV computation.
     function test_CreateIncreaseOrder_TracksPnlToken_WhenCollateralDiffersFromPnlToken() public {
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(_shortIncreaseParams());
+        IAGmxV2(pool).createOrder(_shortIncreaseParams());
 
         ISmartPoolState.ActiveTokens memory active = ISmartPoolState(pool).getActiveTokens();
 
@@ -943,7 +1021,7 @@ contract AGmxV2ForkTest is Test {
     ///   This test documents the expected GMX protocol behaviour.
     function test_UpdateOrder_OnLimitOrder() public {
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         // GMX disallows updating MarketIncrease orders — only limit orders are updatable.
         // `OrderNotUpdatable(uint256 orderType)` is the expected revert.
@@ -956,18 +1034,18 @@ contract AGmxV2ForkTest is Test {
     // Tests — 32-position DoS limit
     // =========================================================================
 
-    /// @notice createIncreaseOrder reverts with InvalidIncreaseOrderType when the caller
+    /// @notice createOrder reverts with InvalidOrderType when the caller
     ///   passes any order type other than MarketIncrease.
     function test_CreateIncreaseOrder_WrongOrderType_Reverts() public {
         IBaseOrderUtils.CreateOrderParams memory p = _defaultIncreaseParams();
         p.orderType = Order.OrderType.LimitIncrease;
 
         vm.prank(poolOwner);
-        vm.expectRevert(IAGmxV2.InvalidIncreaseOrderType.selector);
-        IAGmxV2(pool).createIncreaseOrder(p);
+        vm.expectRevert(IAGmxV2.InvalidOrderType.selector);
+        IAGmxV2(pool).createOrder(p);
     }
 
-    /// @notice createIncreaseOrder reverts with MaxGmxPositionsReached when the reader
+    /// @notice createOrder reverts with MaxGmxPositionsReached when the reader
     ///   reports 32 open positions and the order would open a DIFFERENT position
     ///   (different market/collateral/direction — a brand-new slot).
     function test_CreateIncreaseOrder_MaxPositions_Reverts() public {
@@ -991,10 +1069,10 @@ contract AGmxV2ForkTest is Test {
         );
         vm.prank(poolOwner);
         vm.expectRevert(GmxAdapterLib.MaxGmxPositionsReached.selector);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
     }
 
-    /// @notice createIncreaseOrder succeeds even when the pool is at 32 positions if the
+    /// @notice createOrder succeeds even when the pool is at 32 positions if the
     ///   order targets an already-open position (same market + collateralToken + isLong).
     ///   Increasing an existing position does not consume a new slot — the cap is skipped.
     function test_CreateIncreaseOrder_ExistingPositionAtMaxPositions_Succeeds() public {
@@ -1014,7 +1092,7 @@ contract AGmxV2ForkTest is Test {
 
         // Should NOT revert with MaxGmxPositionsReached (fast path exits before the count check).
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
     }
 
     // =========================================================================
@@ -1071,7 +1149,7 @@ contract AGmxV2ForkTest is Test {
 
         vm.prank(poolOwner);
         vm.expectRevert(abi.encodeWithSelector(EnumerableSet.TokenPriceFeedDoesNotExist.selector, longToken));
-        IAGmxV2(pool).createIncreaseOrder(p);
+        IAGmxV2(pool).createOrder(p);
 
         // The reverted call must be stateless: no tracked market, no app activation, no funds moved.
         assertEq(
@@ -1130,7 +1208,7 @@ contract AGmxV2ForkTest is Test {
 
         vm.prank(poolOwner);
         vm.expectRevert(abi.encodeWithSelector(EnumerableSet.TokenPriceFeedDoesNotExist.selector, shortToken));
-        IAGmxV2(pool).createIncreaseOrder(p);
+        IAGmxV2(pool).createOrder(p);
 
         assertEq(
             vm.load(pool, GmxCallbackLib.GMX_CALLBACK_DATA_SLOT),
@@ -1245,7 +1323,7 @@ contract AGmxV2ForkTest is Test {
         _setupLitFallback();
         IBaseOrderUtils.CreateOrderParams memory p = _litLongParams();
         vm.prank(poolOwner);
-        orderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        orderKey = IAGmxV2(pool).createOrder(p);
         _executeLitOrder(orderKey);
     }
 
@@ -1253,7 +1331,7 @@ contract AGmxV2ForkTest is Test {
         _setupLitFallback();
         IBaseOrderUtils.CreateOrderParams memory p = _litShortParams();
         vm.prank(poolOwner);
-        orderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        orderKey = IAGmxV2(pool).createOrder(p);
         _executeLitOrder(orderKey);
     }
 
@@ -1759,7 +1837,7 @@ contract AGmxV2ForkTest is Test {
         vm.startPrank(poolOwner);
         IERC20(ARB_WETH).approve(pool, mintWeth);
         ISmartPoolActions(pool).mint(poolOwner, mintWeth, 0);
-        orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         vm.stopPrank();
 
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
@@ -1791,7 +1869,7 @@ contract AGmxV2ForkTest is Test {
     /// @notice After keeper execution, the pool has exactly 1 open GMX position (WETH collateral).
     function test_CreateIncreaseOrder_Executed_WethCollateral() public {
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
@@ -1836,7 +1914,7 @@ contract AGmxV2ForkTest is Test {
         });
 
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        bytes32 orderKey = IAGmxV2(pool).createOrder(p);
 
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
@@ -1850,7 +1928,7 @@ contract AGmxV2ForkTest is Test {
     ///  For WETH-collateral positions, the returned token is WETH (the collateral token itself).
     function test_EApps_AfterExecution_ReturnsWethBalance() public {
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
@@ -1873,7 +1951,7 @@ contract AGmxV2ForkTest is Test {
     /// @notice Native ETH remains active after a purge while the pool has GMX exposure.
     function test_NativeToken_RemainsActiveAfterPurge() public {
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         uint256 gmxFlag = 1 << uint256(Applications.GMX_V2_POSITIONS);
@@ -1906,7 +1984,7 @@ contract AGmxV2ForkTest is Test {
     /// @notice Native ETH can be pruned again after all GMX exposure is gone.
     function test_NativeToken_PrunesAfterAllGmxExposureEnds() public {
         vm.startPrank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         vm.warp(block.timestamp + 301);
         IAGmxV2(pool).cancelOrder(orderKey);
         IAUniswap(pool).wrapETH(pool.balance);
@@ -1957,7 +2035,7 @@ contract AGmxV2ForkTest is Test {
             dataList: new bytes32[](0)
         });
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        bytes32 orderKey = IAGmxV2(pool).createOrder(p);
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         uint256 gmxFlag = 1 << uint256(Applications.GMX_V2_POSITIONS);
@@ -2005,7 +2083,7 @@ contract AGmxV2ForkTest is Test {
 
         // Create and execute a 1 WETH long increase order.
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         // Update NAV — EApps now returns the valued GMX position.
@@ -2038,7 +2116,7 @@ contract AGmxV2ForkTest is Test {
 
         // Collateral (1 WETH) and execution fee leave the pool immediately on order creation.
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         // Pending state: both collateral and execution fee are in the GMX OrderVault.
         // GmxLib now tracks both, so NAV must be completely stable during the pending period.
@@ -2072,7 +2150,7 @@ contract AGmxV2ForkTest is Test {
 
         // Create and execute order to have a valued position.
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         ISmartPoolActions(pool).updateUnitaryValue();
@@ -2107,7 +2185,7 @@ contract AGmxV2ForkTest is Test {
 
         // ── Open long position and execute ───────────────────────────────────
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         ISmartPoolActions(pool).updateUnitaryValue();
@@ -2181,12 +2259,12 @@ contract AGmxV2ForkTest is Test {
 
         // ── Open long position and execute ───────────────────────────────────
         vm.prank(poolOwner);
-        bytes32 openKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 openKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(openKey, GMX_ETH_USD_MARKET);
 
         // ── Full close: market decrease for the full position size ───────────
         vm.prank(poolOwner);
-        bytes32 closeKey = IAGmxV2(pool).createDecreaseOrder(_defaultDecreaseParams());
+        bytes32 closeKey = IAGmxV2(pool).createOrder(_defaultDecreaseParams());
         _executeOrder(closeKey, GMX_ETH_USD_MARKET);
 
         ISmartPoolActions(pool).updateUnitaryValue();
@@ -2226,7 +2304,7 @@ contract AGmxV2ForkTest is Test {
 
         // ── Open long position and execute at real fork-block price ──────────
         vm.prank(poolOwner);
-        bytes32 openKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 openKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(openKey, GMX_ETH_USD_MARKET);
 
         ISmartPoolActions(pool).updateUnitaryValue();
@@ -2235,7 +2313,7 @@ contract AGmxV2ForkTest is Test {
         // ── Create a full-size decrease order ─────────────────────────────────
         // acceptablePrice = 0: accept any execution price for a long close.
         vm.prank(poolOwner);
-        bytes32 closeKey = IAGmxV2(pool).createDecreaseOrder(_defaultDecreaseParams());
+        bytes32 closeKey = IAGmxV2(pool).createOrder(_defaultDecreaseParams());
 
         // ── Mock Chainlink +10% *before* _executeOrder so the keeper uses it ─
         // _executeOrder internally calls vm.clearMockedCalls() at the end, so
@@ -2293,7 +2371,7 @@ contract AGmxV2ForkTest is Test {
         uint256 ethBefore = pool.balance;
 
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         // Order key must be non-zero — order was created.
         assertTrue(orderKey != bytes32(0), "order key must be non-zero after ETH top-up");
@@ -2315,7 +2393,7 @@ contract AGmxV2ForkTest is Test {
 
         vm.prank(poolOwner);
         vm.expectRevert(IAGmxV2.InsufficientNativeBalance.selector);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
     }
 
     // =========================================================================
@@ -2329,7 +2407,7 @@ contract AGmxV2ForkTest is Test {
         // Create a pending order so the GMX_V2_POSITIONS bit is set and GmxLib
         // will try to query pending orders.
         vm.prank(poolOwner);
-        IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        IAGmxV2(pool).createOrder(_defaultIncreaseParams());
 
         uint256 gmxFlag = 1 << uint256(Applications.GMX_V2_POSITIONS);
 
@@ -2353,7 +2431,7 @@ contract AGmxV2ForkTest is Test {
     function test_GmxLib_GetPositionInfoList_ReaderReverts_UsesCollateralOnlyWithoutLocking() public {
         // Open and execute a position so there is a real Position.Props on-chain.
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         uint256 gmxFlag = 1 << uint256(Applications.GMX_V2_POSITIONS);
@@ -2402,7 +2480,7 @@ contract AGmxV2ForkTest is Test {
         _setupLitFallback();
         IBaseOrderUtils.CreateOrderParams memory p = _litShortParams();
         vm.prank(poolOwner);
-        bytes32 litOrderKey = IAGmxV2(pool).createIncreaseOrder(p);
+        bytes32 litOrderKey = IAGmxV2(pool).createOrder(p);
         _executeLitOrder(litOrderKey);
 
         // Guard: exactly two distinct open positions — the count that triggered the bug.
@@ -2441,7 +2519,7 @@ contract AGmxV2ForkTest is Test {
     function test_GmxLib_ClaimableFundingFees_IncludedInBalances() public {
         // Open and execute a real position.
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         // Read the real position.
@@ -2512,7 +2590,7 @@ contract AGmxV2ForkTest is Test {
     function test_GmxLib_PositivePriceImpact_IncreasesPositionValue() public {
         // Open and execute a real position.
         vm.prank(poolOwner);
-        bytes32 orderKey = IAGmxV2(pool).createIncreaseOrder(_defaultIncreaseParams());
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_defaultIncreaseParams());
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
 
         Position.Props[] memory positions = Reader(GMX_READER).getAccountPositions(
@@ -2632,7 +2710,7 @@ contract AGmxV2ForkTest is Test {
     ///  Why compare navAfterClose with navAfterOpen rather than navBefore?
     ///  USDC was dealt directly to the pool (external transfer, not via a swap adapter),
     ///  so it was NOT in activeTokensSet and NOT counted in navBefore.  After
-    ///  createIncreaseOrder calls _trackToken(USDC), the token enters activeTokensSet.
+    ///  createOrder calls _trackToken(USDC), the token enters activeTokensSet.
     ///  During the open position, USDC wallet balance = 0 (all in GMX); the position
     ///  is valued by EApps.  After close, USDC returns to the wallet and is counted in NAV
     ///  via the oracle price feed.  Both navAfterOpen and navAfterClose reflect
@@ -2683,7 +2761,7 @@ contract AGmxV2ForkTest is Test {
             dataList: new bytes32[](0)
         });
         vm.prank(poolOwner);
-        bytes32 openKey = IAGmxV2(pool).createIncreaseOrder(openP);
+        bytes32 openKey = IAGmxV2(pool).createOrder(openP);
         _executeOrder(openKey, GMX_ETH_USD_MARKET);
 
         ISmartPoolActions(pool).updateUnitaryValue();
@@ -2721,7 +2799,7 @@ contract AGmxV2ForkTest is Test {
             dataList: new bytes32[](0)
         });
         vm.prank(poolOwner);
-        bytes32 closeKey = IAGmxV2(pool).createDecreaseOrder(closeP);
+        bytes32 closeKey = IAGmxV2(pool).createOrder(closeP);
         _executeOrder(closeKey, GMX_ETH_USD_MARKET);
 
         // ── Position must be gone ─────────────────────────────────────────────
@@ -2931,6 +3009,37 @@ contract AGmxV2ForkTest is Test {
                 }
             }
         }
+    }
+
+    function _emptyEventData() private pure returns (EventUtils.EventLogData memory data) {
+        data.addressItems = EventUtils.AddressItems({
+            items: new EventUtils.AddressKeyValue[](0),
+            arrayItems: new EventUtils.AddressArrayKeyValue[](0)
+        });
+        data.uintItems = EventUtils.UintItems({
+            items: new EventUtils.UintKeyValue[](0),
+            arrayItems: new EventUtils.UintArrayKeyValue[](0)
+        });
+        data.intItems = EventUtils.IntItems({
+            items: new EventUtils.IntKeyValue[](0),
+            arrayItems: new EventUtils.IntArrayKeyValue[](0)
+        });
+        data.boolItems = EventUtils.BoolItems({
+            items: new EventUtils.BoolKeyValue[](0),
+            arrayItems: new EventUtils.BoolArrayKeyValue[](0)
+        });
+        data.bytes32Items = EventUtils.Bytes32Items({
+            items: new EventUtils.Bytes32KeyValue[](0),
+            arrayItems: new EventUtils.Bytes32ArrayKeyValue[](0)
+        });
+        data.bytesItems = EventUtils.BytesItems({
+            items: new EventUtils.BytesKeyValue[](0),
+            arrayItems: new EventUtils.BytesArrayKeyValue[](0)
+        });
+        data.stringItems = EventUtils.StringItems({
+            items: new EventUtils.StringKeyValue[](0),
+            arrayItems: new EventUtils.StringArrayKeyValue[](0)
+        });
     }
 
     /// @dev Simulates a GMX keeper `afterOrderExecution` callback for `market`.

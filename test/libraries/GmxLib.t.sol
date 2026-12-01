@@ -38,6 +38,10 @@ contract GmxLibHarness {
         return GmxLib.getGmxPositionBalances(account);
     }
 
+    function computeExecutionFee(bool isIncrease) external view returns (uint256) {
+        return GmxAdapterLib.computeExecutionFee(isIncrease);
+    }
+
     function isMarketActive(address account, address market) external view returns (bool) {
         return GmxAdapterLib.isMarketActive(account, market);
     }
@@ -135,13 +139,36 @@ contract GmxLibTest is Test {
         );
 
         vm.txGasPrice(1 gwei);
-        uint256 fee = GmxAdapterLib.computeExecutionFee(true, 0);
+        uint256 fee = GmxAdapterLib.computeExecutionFee(true);
 
         // baseGasLimit = 100_000 + 3×50_000 = 250_000
         // adjustedGasLimit = 250_000 + (2_000_000 × 1.1) = 250_000 + 2_200_000 = 2_450_000
         uint256 baseGasLimit = feeBase + 3 * feePerOracle;
         uint256 adjustedGasLimit = baseGasLimit + (orderGas * multiplierFactor) / FLOAT_PRECISION;
         assertEq(fee, adjustedGasLimit * 1 gwei);
+    }
+
+    function test_ComputeExecutionFee_ExceedsMax_Reverts() public {
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, KEY_INCREASE_ORDER_GAS),
+            abi.encode(1)
+        );
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector, KEY_FEE_BASE), abi.encode(0));
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, KEY_FEE_PER_ORACLE),
+            abi.encode(0)
+        );
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, KEY_FEE_MULTIPLIER),
+            abi.encode(1e30)
+        );
+        vm.txGasPrice(100_000_000 gwei);
+
+        vm.expectRevert(GmxAdapterLib.ExecutionFeeExceedsMax.selector);
+        gmxHarness.computeExecutionFee(true);
     }
 
     /// @notice Decrease order fee uses KEY_DECREASE_ORDER_GAS.
@@ -173,10 +200,10 @@ contract GmxLibTest is Test {
         );
 
         vm.txGasPrice(2 gwei);
-        uint256 fee = GmxAdapterLib.computeExecutionFee(false, 0);
+        uint256 fee = GmxAdapterLib.computeExecutionFee(false);
 
         uint256 baseGasLimit = feeBase + 3 * feePerOracle;
-        uint256 adjustedGasLimit = baseGasLimit + (orderGas * multiplierFactor) / FLOAT_PRECISION;
+        uint256 adjustedGasLimit = baseGasLimit + ((orderGas + 500_000) * multiplierFactor) / FLOAT_PRECISION;
         assertEq(fee, adjustedGasLimit * 2 gwei);
     }
 

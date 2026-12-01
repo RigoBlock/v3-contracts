@@ -30,13 +30,13 @@ Before querying GMX, `EApps` checks whether the pool has any GMX activity via `A
 
 ```solidity
 // ApplicationsLib tracks which external apps are active for this pool.
-// The GMX_V2_POSITIONS bit is set the first time createIncreaseOrder is called
+// The GMX_V2_POSITIONS bit is set the first time createOrder is called
 // (via StorageLib.activeApplications().storeApplication(GMX_V2_POSITIONS)).
 // If the bit is not set, the pool has never had a GMX position and
 // GmxLib.getGmxPositionBalances is never invoked — no RPC calls to Arbitrum Reader.
 ```
 
-This gate is the **primary multi-chain safety boundary**: because `AGmxV2.createIncreaseOrder`
+This gate is the **primary multi-chain safety boundary**: because `AGmxV2.createOrder`
 guards its constructor with `GmxConstants.ARBITRUM_CHAIN_ID`, the `GMX_V2_POSITIONS` bit is
 never set on non-Arbitrum deployments, so `GmxLib` is never called there.
 
@@ -92,7 +92,7 @@ uint256 scaledPrice = (answer * multiplier) / 1e30;
 
 - `GmxAdapterLib.isIndexTokenPriced()` returns `true` for tokens priced by either the GMX
   provider or the fallback list.
-- `AGmxV2.createIncreaseOrder()` rejects markets whose `indexToken` is not priced,
+- `AGmxV2.createOrder()` rejects markets whose `indexToken` is not priced,
   preventing new NAV blind spots.
 - The fallback list lives in `GmxFallback.getFallbackPriceFeed()` and is maintained by the
   scripts in `scripts/gmx/`.
@@ -254,14 +254,14 @@ native ETH can be pruned after relevant exposure ends.
 
 1. Pool owner swaps ETH → USDC via `AUniswap` / `A0xRouter`
 2. The swap adapter calls `_trackToken(USDC)` on token arrival → USDC enters `activeTokensSet`
-3. Pool owner calls `createIncreaseOrder` with USDC collateral
-4. `createIncreaseOrder` calls `_trackToken(params.initialCollateralToken)` — no-op if already tracked; ensures tracking if token arrived via direct transfer (bypassing swap adapters)
+3. Pool owner calls `createOrder` with USDC collateral
+4. `createOrder` calls `_trackToken(params.initialCollateralToken)` — no-op if already tracked; ensures tracking if token arrived via direct transfer (bypassing swap adapters)
 5. USDC leaves pool wallet → GMX OrderVault → position opened in DataStore
 6. **While open**: `GmxLib` returns `{token: USDC, amount: net}` via `EApps` → USDC found `inApp` → purge protection active → NAV correct
-7. Pool owner calls `createDecreaseOrder` → position executed → USDC returns to pool wallet
+7. Pool owner calls `createOrder` → position executed → USDC returns to pool wallet
 8. USDC is in `activeTokensSet` → wallet balance counted in NAV ✓
 
-**Why `createIncreaseOrder` ALWAYS calls `_trackToken`:**
+**Why `createOrder` ALWAYS calls `_trackToken`:**
 
 GMX closes positions via keeper execution, which sends collateral back to the pool wallet WITHOUT calling back into the adapter. Open time is the only reliable hook to ensure the collateral token is tracked. If the token arrived via a swap adapter it is already tracked (`_trackToken` is a no-op); if it arrived via direct external transfer, `_trackToken` adds it at open time so the returned collateral is visible after close.
 
@@ -273,7 +273,7 @@ A feedless token in a NAV path is not skipped — it reverts with `TokenPriceFee
 
 **Why both market tokens are in scope:** GMX pays funding in BOTH market tokens of a position (longToken and shortToken), regardless of direction, and `GmxLib` queries `CLAIMABLE_FUNDING_AMOUNT` for both (see `EGmxCallback.trackedMarkets` above). The pre-fix adapter validated only the collateral token and the directional PnL token at admission, so a short on a market whose non-directional token had no feed (e.g. UNI/USD, with UNI feedless and USDC fed) was admitted; accrued UNI-denominated funding later entered NAV and froze the pool. Lesson: the feed requirement applies to every token that can carry value — not just tokens the position "holds".
 
-**Admission behavior after the fix** (`AGmxV2.createIncreaseOrder`):
+**Admission behavior after the fix** (`AGmxV2.createOrder`):
 
 | Token                                          | Requirement                                                                                          | Tracked at admission?                                                                                                                      |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -304,7 +304,7 @@ In the worst case, the NAV scan grows linearly with the number of historic marke
 
 ### Tracking Markets at Increase Time
 
-`AGmxV2.createIncreaseOrder` adds the market to `trackedMarkets` immediately, even though increase orders do not use a per-order callback. If a future decrease callback fails (out-of-gas, keeper misconfiguration, etc.), the market is already known and funding fees can still be queried.
+`AGmxV2.createOrder` adds the market to `trackedMarkets` immediately, even though increase orders do not use a per-order callback. If a future decrease callback fails (out-of-gas, keeper misconfiguration, etc.), the market is already known and funding fees can still be queried.
 
 ### Cleanup After Claims
 

@@ -279,7 +279,7 @@ contract AGmxV2UnitTest is Test {
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
 
         vm.expectRevert(GmxAdapterLib.GmxRouterNotAuthorized.selector);
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
     }
 
     /// @notice Decrease orders revert with the same guard before any state change.
@@ -289,7 +289,7 @@ contract AGmxV2UnitTest is Test {
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, false);
 
         vm.expectRevert(GmxAdapterLib.GmxRouterNotAuthorized.selector);
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createDecreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
     }
 
     /// @notice Order updates revert with the same guard before any state change.
@@ -347,6 +347,26 @@ contract AGmxV2UnitTest is Test {
         proxy.exec(abi.encodeWithSelector(IAGmxV2.claimCollateral.selector, markets, tokens, timeKeys, address(this)));
     }
 
+    function test_CreateOrder_SelectorMatchesGmx() public pure {
+        assertEq(IAGmxV2.createOrder.selector, ExchangeRouter.createOrder.selector);
+    }
+
+    function test_CreateOrder_CallerExecutionFeeIsOverridden() public {
+        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
+        vm.deal(address(proxy), 1 ether);
+        _mockCreateOrderInfrastructure();
+        vm.mockCall(
+            _GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, _GMX_DATA_STORE, market),
+            abi.encode(Market.Props({marketToken: market, indexToken: indexToken, longToken: token, shortToken: token}))
+        );
+        _mockIndexPrice(indexToken);
+        IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
+        params.numbers.executionFee = type(uint256).max;
+
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
+    }
+
     function test_CreateIncreaseOrder_UnmappedIndexToken_Reverts() public {
         address indexToken = makeAddr("unmappedIndexToken");
         vm.deal(address(proxy), 1 ether);
@@ -369,7 +389,7 @@ contract AGmxV2UnitTest is Test {
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
 
         vm.expectRevert(abi.encodeWithSelector(IAGmxV2.UnpricedIndexToken.selector, indexToken));
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
     }
 
     function test_CreateIncreaseOrder_MappedIndexToken_Succeeds() public {
@@ -401,7 +421,7 @@ contract AGmxV2UnitTest is Test {
 
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
 
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
         assertGt(proxy.activeTokenPosition(address(0)), 0, "native payout token must be NAV-tracked");
     }
 
@@ -426,7 +446,7 @@ contract AGmxV2UnitTest is Test {
         _mockIndexPrice(indexToken);
 
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, collateral, true);
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
 
         assertGt(proxy.activeTokenPosition(address(0)), 0, "native payout token must be NAV-tracked");
     }
@@ -452,7 +472,7 @@ contract AGmxV2UnitTest is Test {
         _mockIndexPrice(indexToken);
 
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, collateral, true);
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
 
         assertEq(proxy.activeTokenPosition(address(0)), 0, "native token must remain untracked");
     }
@@ -486,7 +506,7 @@ contract AGmxV2UnitTest is Test {
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
 
         vm.expectRevert(abi.encodeWithSelector(IAGmxV2.UnpricedIndexToken.selector, indexToken));
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
     }
 
     /// @notice SPY regression at the exposure gate: fallback feed updated just past its
@@ -517,7 +537,7 @@ contract AGmxV2UnitTest is Test {
 
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
 
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
     }
 
     /// @notice A short on a market whose longToken has no pool price feed reverts at
@@ -544,7 +564,7 @@ contract AGmxV2UnitTest is Test {
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, false);
 
         vm.expectRevert(abi.encodeWithSelector(EnumerableSet.TokenPriceFeedDoesNotExist.selector, feedlessLong));
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
     }
 
     /// @notice Mirror case: a long on a market whose shortToken has no pool price feed
@@ -565,7 +585,7 @@ contract AGmxV2UnitTest is Test {
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, token, true);
 
         vm.expectRevert(abi.encodeWithSelector(EnumerableSet.TokenPriceFeedDoesNotExist.selector, feedlessShort));
-        proxy.exec(abi.encodeWithSelector(IAGmxV2.createIncreaseOrder.selector, params));
+        proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
     }
 
     /// @notice claimFundingFees with a feedless token still reverts in `_trackToken`:
@@ -621,7 +641,7 @@ contract AGmxV2UnitTest is Test {
     }
 
     /// @dev Mocks the GMX DataStore, Reader, Router, OrderHandler and OrderVault calls
-    ///  that createIncreaseOrder needs regardless of the market being tested.
+    ///  that createOrder needs regardless of the market being tested.
     function _mockCreateOrderInfrastructure() internal {
         address orderHandler = makeAddr("orderHandler");
         address orderVault = makeAddr("orderVault");
@@ -630,6 +650,8 @@ contract AGmxV2UnitTest is Test {
         _mockRouterAuthorized();
         // Execution fee reads return zero so the fee is small.
         vm.mockCall(_GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector), abi.encode(uint256(0)));
+        // The saved callback is already registered and does not need another write.
+        vm.mockCall(_GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getAddress.selector), abi.encode(address(proxy)));
         // No existing positions.
         vm.mockCall(
             _GMX_READER,
