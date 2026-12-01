@@ -86,7 +86,7 @@ adjustedGasLimit = baseGasLimit + 3×perOracleGas + applyFactor(orderGasLimit, m
 
 All four inputs are read from the GMX DataStore at execution time (block-constant within a tx). This matches the formula in `GasUtils.adjustGasLimitForEstimate` and passes `validateExecutionFee` exactly.
 
-**`updateOrder` always tops up with the increase-order gas limit** (the larger of the two order types) regardless of the actual order being updated. Any excess beyond what the keeper needs is refunded by GMX to `cancellationReceiver` (the pool) after execution.
+**`updateOrder` tops up with the decrease-order gas limit plus the callback gas limit.** The adapter only creates updatable decrease-order types, so this covers their execution and rebate callback. Any excess beyond what the keeper needs is refunded by GMX to `cancellationReceiver` (the pool) after execution.
 
 **Safety cap**: `executionFee <= _MAX_EXECUTION_FEE (0.05 ETH)` guards against extreme gas price spikes. At typical Arbitrum rates (<0.1 gwei), the real fee is ~0.0002 ETH.
 
@@ -106,7 +106,7 @@ keccak256(abi.encode("REQUEST_EXPIRATION_TIME")) → 300 (seconds)
 
 ### Update Order
 
-Only **limit orders** can be updated (`LimitIncrease`, `LimitDecrease`, `StopLossDecrease`). Calling `updateOrder` on a `MarketIncrease` or `MarketDecrease` order results in:
+Of the order types created by this adapter, only `LimitDecrease` and `StopLossDecrease` can be updated. Calling `updateOrder` on a `MarketIncrease` or `MarketDecrease` order results in:
 
 ```
 OrderNotUpdatable(uint256 orderType)

@@ -1027,7 +1027,16 @@ contract AGmxV2ForkTest is Test {
         // `OrderNotUpdatable(uint256 orderType)` is the expected revert.
         vm.prank(poolOwner);
         vm.expectRevert();
-        IAGmxV2(pool).updateOrder(orderKey, SIZE_DELTA_USD * 2, type(uint256).max, 0, 0, 0, false);
+        IAGmxV2(pool).updateOrder(
+            orderKey,
+            SIZE_DELTA_USD * 2,
+            type(uint256).max,
+            0,
+            0,
+            0,
+            Order.DecreasePositionSwapType.NoSwap,
+            false
+        );
     }
 
     // =========================================================================

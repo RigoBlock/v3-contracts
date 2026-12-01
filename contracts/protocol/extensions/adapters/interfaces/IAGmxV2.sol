@@ -37,6 +37,7 @@ interface IAGmxV2 {
     /// @param triggerPrice New trigger price for limit/stop-loss orders.
     /// @param minOutputAmount New minimum output amount.
     /// @param validFromTime New valid-from timestamp.
+    /// @param decreasePositionSwapType Requested decrease-position swap type.
     /// @param autoCancel New auto-cancel flag.
     function updateOrder(
         bytes32 key,
@@ -45,6 +46,7 @@ interface IAGmxV2 {
         uint256 triggerPrice,
         uint256 minOutputAmount,
         uint256 validFromTime,
+        Order.DecreasePositionSwapType decreasePositionSwapType,
         bool autoCancel
     ) external;
 

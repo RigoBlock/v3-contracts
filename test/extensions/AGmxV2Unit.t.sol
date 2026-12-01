@@ -306,6 +306,7 @@ contract AGmxV2UnitTest is Test {
                 uint256(0),
                 uint256(0),
                 uint256(0),
+                Order.DecreasePositionSwapType.NoSwap,
                 false
             )
         );
@@ -349,6 +350,45 @@ contract AGmxV2UnitTest is Test {
 
     function test_CreateOrder_SelectorMatchesGmx() public pure {
         assertEq(IAGmxV2.createOrder.selector, ExchangeRouter.createOrder.selector);
+    }
+
+    function test_UpdateOrder_SelectorMatchesGmx() public pure {
+        assertEq(IAGmxV2.updateOrder.selector, ExchangeRouter.updateOrder.selector);
+    }
+
+    function test_UpdateOrder_CallerSwapTypeIsOverridden() public {
+        _mockRouterAuthorized();
+        vm.mockCall(_GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector), abi.encode(uint256(0)));
+        bytes32 key = bytes32(uint256(1));
+        vm.mockCall(address(GMX_ROUTER), abi.encodeWithSelector(ExchangeRouter.updateOrder.selector), abi.encode());
+
+        vm.expectCall(
+            address(GMX_ROUTER),
+            abi.encodeWithSelector(
+                ExchangeRouter.updateOrder.selector,
+                key,
+                uint256(1e30),
+                uint256(0),
+                uint256(0),
+                uint256(0),
+                uint256(0),
+                Order.DecreasePositionSwapType.NoSwap,
+                false
+            )
+        );
+        proxy.exec(
+            abi.encodeWithSelector(
+                IAGmxV2.updateOrder.selector,
+                key,
+                uint256(1e30),
+                uint256(0),
+                uint256(0),
+                uint256(0),
+                uint256(0),
+                Order.DecreasePositionSwapType.SwapPnlTokenToCollateralToken,
+                false
+            )
+        );
     }
 
     function test_CreateOrder_CallerExecutionFeeIsOverridden() public {

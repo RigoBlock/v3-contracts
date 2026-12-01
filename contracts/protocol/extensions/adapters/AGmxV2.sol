@@ -172,6 +172,7 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
         uint256 triggerPrice,
         uint256 minOutputAmount,
         uint256 validFromTime,
+        Order.DecreasePositionSwapType,
         bool autoCancel
     ) external override nonReentrant onlyDelegateCall {
         GmxAdapterLib.assertRouterAuthorized();

@@ -24,13 +24,13 @@ Pool Owner → SmartPool.fallback()
 
 ## Key Components
 
-| Component        | File                                                            | Role                                   |
-| ---------------- | --------------------------------------------------------------- | -------------------------------------- |
-| `AGmxV2`         | `contracts/protocol/extensions/adapters/AGmxV2.sol`             | Adapter: order management              |
-| `IAGmxV2`        | `contracts/protocol/extensions/adapters/interfaces/IAGmxV2.sol` | Adapter interface                      |
+| Component        | File                                                                                                   | Role                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `AGmxV2`         | `contracts/protocol/extensions/adapters/AGmxV2.sol`                                                    | Adapter: order management               |
+| `IAGmxV2`        | `contracts/protocol/extensions/adapters/interfaces/IAGmxV2.sol`                                        | Adapter interface                       |
 | `EApps` family   | `contracts/protocol/extensions/EApps*.sol` (base, `EAppsArbitrum`, `EAppsHyperliquid`, `EAppsLighter`) | Extensions: per-call position valuation |
-| `gmx-synthetics` | `lib/gmx-synthetics/` (pinned submodule)                        | Unchanged GMX types and interfaces     |
-| v2.2.1 ABI       | `lib/gmx-synthetics/` at `2026-10-23-deployments`           | Current Reader/Router ABI definitions |
+| `gmx-synthetics` | `lib/gmx-synthetics/` (pinned submodule)                                                               | Unchanged GMX types and interfaces      |
+| v2.2.1 ABI       | `lib/gmx-synthetics/` at `2026-10-23-deployments`                                                      | Current Reader/Router ABI definitions   |
 
 ## Deployed Addresses (Arbitrum One)
 
@@ -44,8 +44,15 @@ Pool Owner → SmartPool.fallback()
 
 > **GMX v2.2.1 (October 2026 deployment):** the retired v2.2c Router and Reader were replaced.
 > OrderHandler and OrderVault are resolved dynamically through the Router. DataStore, RoleStore,
-> ReferralStorage, ChainlinkPriceFeedProvider, and WETH are unchanged. The adapter's `updateOrder`
-> keeps its existing external selector and forwards `NoSwap` through the new v2.2.1 Router method.
+> ReferralStorage, ChainlinkPriceFeedProvider, and WETH are unchanged. The adapter's `createOrder`
+> and eight-argument `updateOrder` selectors match the v2.2.1 Router methods. The adapter overrides
+> caller-supplied execution fees and forces `NoSwap` to preserve NAV token tracking.
+
+Authority rollout is governance-driven rather than part of the deployment script. When upgrading an
+existing installation, remove the legacy `createIncreaseOrder` and `createDecreaseOrder` mappings,
+register the current adapter selectors (including `createOrder` and the eight-argument
+`updateOrder`), and update off-chain callers to the current ABI. Calls through stale selectors revert
+and cannot reach the new adapter.
 
 ## GMX Interface Source
 
@@ -54,6 +61,11 @@ All GMX types and methods are imported from the pinned `lib/gmx-synthetics` subm
 position-fee, Reader, and ExchangeRouter layouts and the matching deployment JSON. The older `main`
 and `release_2.2.1` branches lack the final capped-PnL fields, while `2026-10-23-deployments/docs`
 alone is only the address reference, not a substitute for the source pin.
+
+The repository-wide [external protocol interface parity rule](../DEVELOPER_GUIDE.md#external-protocol-interface-parity)
+applies: callers can use the ExchangeRouter's `createOrder` and `updateOrder` calldata unchanged.
+Unit tests assert both adapter selectors against the canonical GMX interface. Security sanitization
+of execution fees, receivers, and swap types does not change those signatures.
 
 **USDG markets:** GMX prices USDG, but the Rigoblock pool oracle currently has no USDG conversion
 path, so `createOrder` rejects them with `TokenPriceFeedDoesNotExist`. There is no

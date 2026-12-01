@@ -191,7 +191,7 @@ The deployed GMX `ExchangeRouter` has historically had an arithmetic underflow p
 
 ### 3. MarketIncrease Orders Are Not Updatable
 
-`updateOrder` only works for limit-type orders (`LimitIncrease`, `LimitDecrease`, `StopLossDecrease`). Calling it on `MarketIncrease` or `MarketDecrease` reverts with:
+For orders created by this adapter, `updateOrder` only works for `LimitDecrease` and `StopLossDecrease`. Calling it on `MarketIncrease` or `MarketDecrease` reverts with:
 
 ```
 OrderNotUpdatable(uint256 orderType)
@@ -294,7 +294,7 @@ The following findings were raised by an audit-agent review of `GmxLib.sol`.
 
 - **Severity:** Low
 - **Contract:** `contracts/protocol/libraries/GmxAdapterLib.sol`
-- **Description:** `assertPositionLimitNotReached` counts only executed positions via `getAccountPositions`. A pool owner could issue many `MarketIncrease` / `LimitIncrease` orders before keepers execute them; once executed, the pool could hold more than 32 positions.
+- **Description:** `assertPositionLimitNotReached` counts only executed positions via `getAccountPositions`. A pool owner could issue many `MarketIncrease` orders before keepers execute them; once executed, the pool could hold more than 32 positions.
 - **Status:** Acknowledged / not fixed.
 - **Rationale:** The 32-position cap is a gas heuristic, not a security invariant. Only the pool owner can create orders, and each order transfers real collateral from the pool. NAV accounting already reads positions and orders unboundedly (`type(uint256).max`), so no value becomes invisible if the cap is exceeded. The operational risk is bounded by owner-controlled collateral and execution fees.
 
