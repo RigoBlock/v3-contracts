@@ -256,7 +256,7 @@ describe("Governance Flash Attack", async () => {
       //  execution safeguard as execute(uint256): GovVotingClosed(1, Qualified)
       const govVotingClosed = governanceInstance.interface.getError(
         "GovVotingClosed(uint256,uint8)",
-      );
+      )!;
       const expectedRevertData =
         govVotingClosed.selector +
         ethers.AbiCoder.defaultAbiCoder()

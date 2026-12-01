@@ -7,9 +7,9 @@ const GOVERNANCE_ABI = [
 ];
 
 export interface SigOpts {
-  governance?: string;
-  proposalId?: number;
-  voteType?: VoteType;
+  governance: string;
+  proposalId: number;
+  voteType: VoteType;
 }
 
 export async function signEip712Message(opts: SigOpts) {

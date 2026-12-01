@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+export LC_ALL=C
 
 # Coverage ANALYZER — read-only. Runs no coverage, modifies no reports.
 #

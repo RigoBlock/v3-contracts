@@ -27,8 +27,9 @@ split (library / non-fork / fork + lcov merge) that needed per-file include/excl
 lists and a "contract name must contain Fork" convention — both rotted with every new
 test file.
 
-Measured on forge 1.8.1 (the version CI pins), the single invocation covers a **superset**
-of the lines the split covered (2 extra lines, none lost). Forge's coverage quirks in
+Originally measured on forge 1.8.1, the single invocation covered a **superset**
+of the lines the split covered (2 extra lines, none lost). CI now pins forge 1.10.1; a clean full
+run on 2026-12-01 produced 2,678/3,822 hit DA lines and passed every analyzer guard. Forge's coverage quirks in
 this area have a long public history — the canonical reports are all **closed** now
 (coverage was reworked several times since), but they document the problem class:
 [foundry#7054](https://github.com/foundry-rs/foundry/issues/7054) and
@@ -62,7 +63,7 @@ test files — today the 0.8.17-pinned legacy contracts (`Authority.sol`,
 `AStaking.sol`, mocks, ...) — plus fixtures that reuse those artifacts.
 
 `forge coverage` compiles the project **optimizer-off in memory** (that build is
-never written to `out/` — verified on forge 1.8.3) and attributes execution
+never written to `out/` — originally verified on forge 1.8.3) and attributes execution
 hits by matching deployed bytecode against the instrumented source maps. The
 on-disk `out/` artifacts are built **with the optimizer on** (default profile),
 so their bytecode hashes differently and every `deployCode`-deployed contract
@@ -78,8 +79,8 @@ job). `yarn coverage:foundry` first runs `FOUNDRY_PROFILE=coverage forge build`,
 which writes optimizer-off artifacts into the **same `out/` dir** that
 `deployCode` reads (test files hardcode `out/` paths — the out dir must NOT
 change). Those artifacts are byte-identical to forge coverage's internal build,
-so hits are attributed. Verified on forge 1.8.3: the router fork suite alone
-records 87/110 (router) + 96/246 (decoder) hit DA lines instead of 0. Forge
+so hits are attributed. Verified on forge 1.10.1: the clean full run records
+105/111 (router) + 242/245 (decoder) hit DA lines instead of 0. Forge
 caches per compilation settings, so a later default-profile `forge build` /
 `forge test` transparently rebuilds the optimizer-on artifacts — the prebuild
 does not poison normal runs.
@@ -87,6 +88,10 @@ does not poison normal runs.
 Guard rail: `scripts/analyze-coverage.sh` (guard 3) fails the CI step if the
 Foundry report shows zero total or zero hit DA lines for `AUniswapRouter.sol` /
 `AUniswapDecoder.sol` — the canary for this regression.
+
+Forge 1.10.1 may warn that it is "excluding executed creation code" when executed init code only
+resembles an artifact. This concerns constructor/creation-code attribution; it is not a test failure
+and does not bypass the runtime instrumentation canaries above.
 
 Known residual (2026-09-25): `Authority.sol`, `Staking.sol`, `GrgVault.sol`,
 and `StakingProxy.sol` still record 0 hits even with matching artifacts, while
@@ -134,8 +139,8 @@ one extra lightweight 400 request per fork creation — noisy in RPC dashboards,
 functionally harmless; no fork test result is affected. Do not try to "fix" it
 by pinning an older forge — the probe is intentional upstream behavior.
 
-Upstream check (2026-09-25): v1.8.3 is still the **latest stable** foundry
-release and carries the 500 ms probe-latency bound (#16833). Nightlies after it
+Historical upstream check (2026-09-25, forge 1.8.3): that release carried the
+500 ms probe-latency bound (#16833). Nightlies after it
 do not change the forge side: `AnvilNodeInfoProbe` on master still fires
 unconditionally per fork creation with no opt-out flag, env var, or config key,
 and no per-endpoint probe-result caching exists. The only related post-1.8.3
@@ -144,7 +149,7 @@ _Anvil's own_ fork-identity probes and does not affect forge's probe against
 real providers. Verdict: intentional-but-wasteful upstream detection behavior,
 not a misconfiguration. If the dashboard noise matters, the remedy is an
 upstream issue requesting probe-result caching per endpoint or a `FOUNDRY_*`
-opt-out — no local pin bump helps.
+opt-out — a local pin bump did not help at the time.
 
 ### Fork-initialization hygiene (probe-volume reduction)
 
