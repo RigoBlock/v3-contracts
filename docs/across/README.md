@@ -79,15 +79,7 @@ With VS-only model, both chains share performance proportionally:
 
 ```solidity
 // Source chain (AIntents)
-function depositV3(
-  address inputToken,
-  uint256 inputAmount,
-  uint256 outputAmount,
-  uint256 destinationChainId,
-  address exclusiveRelayer,
-  uint32 fillDeadline,
-  bytes calldata message
-) external;
+function depositV3(IAIntents.AcrossParams calldata params) external;
 
 // Destination chain flow:
 // SpokePool → MulticallHandler.handleV3AcrossMessage() → (multicall) → pool.donate()

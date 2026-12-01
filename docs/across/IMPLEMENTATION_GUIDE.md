@@ -35,6 +35,8 @@ This guide covers the technical implementation of the Across Protocol integratio
 
 ### Source Chain (AIntents)
 
+`AIntents.depositV3` is a documented exception to Rigoblock's external-interface parity rule. Across exposes twelve flat parameters; the adapter accepts one `AcrossParams` tuple with the same fields in the same order because the flat-parameter wrapper does not compile with the production no-`viaIR` settings. The selector intentionally differs. Clients must encode `IAIntents.AcrossParams`, not Across's flat-parameter calldata. See "External protocol interface parity" in `docs/DEVELOPER_GUIDE.md`.
+
 ```solidity
 function depositV3(AcrossParams calldata params) external {
     // 1. Validate bridgeable token pair
@@ -383,7 +385,7 @@ This fired in production (BSC, block 120895984): a vault already holding an acti
 balance reverted a legitimate Across fill with `NavManipulationDetected`, and the solver's
 simulation kept reverting on every retry with the same (D, X, price).
 
-The tolerance is one-directional: floor rounding can only push fresh NAV *above* the reconstructed
+The tolerance is one-directional: floor rounding can only push fresh NAV _above_ the reconstructed
 expectation, never below it. The first require therefore rejects any negative delta, however small:
 a deficit of even 1 wei means value left the pool between lock and finalize (manipulation), it
 cannot be rounding. The second require bounds the positive rounding gap at 1 wei. This holds for

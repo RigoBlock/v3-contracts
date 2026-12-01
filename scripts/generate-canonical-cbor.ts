@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import hre from "hardhat";
 import { keccak256 } from "ethers";
-import { splitBytecode } from "../rocketh/cbor";
+import { splitBytecode, type BlobGap } from "../rocketh/cbor";
 /**
  * Generates rocketh/canonical-cbor.json from an authoritative chain's deployment
  * records (default: mainnet).
@@ -62,12 +62,16 @@ const CANONICAL_CONTRACTS = new Set([
   "RigoblockGovernanceFactory",
   "RigoblockGovernanceProxy",
   "RigoblockPoolProxyFactory",
+  "RigoblockPoolProxy",
 ]);
 
 async function main() {
   const chain = process.env.CANONICAL_CHAIN || "mainnet";
   const dir = path.join("deployments", chain);
-  const out: Record<string, unknown> = {};
+  const outPath = path.join("rocketh", "canonical-cbor.json");
+  const out: Record<string, unknown> = fs.existsSync(outPath)
+    ? JSON.parse(fs.readFileSync(outPath, "utf8"))
+    : {};
   let matched = 0;
   let skipped = 0;
 
@@ -136,7 +140,42 @@ async function main() {
     matched++;
   }
 
-  const outPath = path.join("rocketh", "canonical-cbor.json");
+  // Pool proxies are created by users through the factory, so they have no rocketh deployment
+  // record. The first embedded metadata blob in the factory record belongs to the proxy. Reuse it
+  // with the proxy's own artifact skeleton, allowing readArtifact and CREATE2 callers to derive
+  // exactly the same proxy init code that the factory embeds.
+  const factoryEntry = out.RigoblockPoolProxyFactory as
+    | { initGaps: BlobGap[]; deployedGaps?: BlobGap[]; solcVersion?: string }
+    | undefined;
+  if (factoryEntry) {
+    const proxyArtifact =
+      await hre.artifacts.readArtifact("RigoblockPoolProxy");
+    const proxyInit = splitBytecode(proxyArtifact.bytecode.toLowerCase());
+    const proxyRuntime = splitBytecode(
+      proxyArtifact.deployedBytecode.toLowerCase(),
+    );
+    const proxyMetadata = factoryEntry.initGaps[0]?.blob;
+    if (
+      proxyMetadata &&
+      proxyInit.gaps.length === 1 &&
+      proxyRuntime.gaps.length === 1
+    ) {
+      out.RigoblockPoolProxy = {
+        initSkeletonHash: keccak256("0x" + proxyInit.skeleton),
+        initGaps: [{ offset: proxyInit.gaps[0].offset, blob: proxyMetadata }],
+        solcVersion: factoryEntry.solcVersion,
+        deployedSkeletonHash: keccak256("0x" + proxyRuntime.skeleton),
+        deployedGaps: [
+          { offset: proxyRuntime.gaps[0].offset, blob: proxyMetadata },
+        ],
+      };
+    } else {
+      console.warn(
+        "warn: could not derive canonical metadata for RigoblockPoolProxy",
+      );
+    }
+  }
+
   for (const name of CANONICAL_CONTRACTS) {
     if (!(name in out)) {
       console.warn(

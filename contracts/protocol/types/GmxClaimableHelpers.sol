@@ -7,6 +7,11 @@ import {DataStore} from "gmx-synthetics/data/DataStore.sol";
 import {GmxCallbackLib} from "../libraries/GmxCallbackLib.sol";
 
 library GmxClaimableHelpers {
+    struct ClaimableCollateralStatus {
+        uint256 amount;
+        bool hasPending;
+    }
+
     function getClaimableFundingAmount(address market, address token, address account) internal view returns (uint256) {
         return
             DataStore(_GMX_DATA_STORE).getUint(
@@ -18,10 +23,10 @@ library GmxClaimableHelpers {
         bytes32 amountKey,
         GmxCallbackLib.ClaimableCollateralInfo memory info,
         address account
-    ) internal view returns (uint256 claimableAmount_) {
+    ) internal view returns (ClaimableCollateralStatus memory status) {
         DataStore ds = DataStore(_GMX_DATA_STORE);
         uint256 amount = ds.getUint(amountKey);
-        if (amount == 0) return 0;
+        if (amount == 0) return status;
 
         bytes32 factorTimeKey = keccak256(
             abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_FACTOR_KEY, info.market, info.token, info.timeKey)
@@ -47,13 +52,16 @@ library GmxClaimableHelpers {
         if (factorForAccount > factor) factor = factorForAccount;
 
         uint256 reduction = ds.getUint(reductionKey);
+        uint256 claimed = ds.getUint(claimedKey);
         if (factor == 0 && reduction == 0) {
             uint256 divisor = ds.getUint(GmxCallbackLib.CLAIMABLE_COLLATERAL_TIME_DIVISOR_KEY);
             uint256 maturityTime = info.timeKey * divisor;
             // If GMX changes the time divisor after the key is recorded, maturityTime can
             // move past block.timestamp. Treat it as not-yet-matured rather than reverting.
             uint256 timeDiff = block.timestamp > maturityTime ? block.timestamp - maturityTime : 0;
-            if (timeDiff > ds.getUint(GmxCallbackLib.CLAIMABLE_COLLATERAL_DELAY_KEY)) {
+            if (timeDiff <= ds.getUint(GmxCallbackLib.CLAIMABLE_COLLATERAL_DELAY_KEY)) {
+                status.hasPending = claimed < amount;
+            } else {
                 factor = _FLOAT_PRECISION;
             }
         }
@@ -61,7 +69,8 @@ library GmxClaimableHelpers {
         factor = factor > reduction ? factor - reduction : 0;
 
         uint256 adjusted = (amount * factor) / _FLOAT_PRECISION;
-        uint256 claimed = ds.getUint(claimedKey);
-        claimableAmount_ = adjusted > claimed ? adjusted - claimed : 0;
+        status.amount = adjusted > claimed ? adjusted - claimed : 0;
+        // A partial-factor claim can leave claimed < amount with nothing left to claim.
+        status.hasPending = status.amount > 0 || status.hasPending;
     }
 }

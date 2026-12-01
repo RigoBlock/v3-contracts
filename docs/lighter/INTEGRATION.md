@@ -6,20 +6,14 @@ pattern. This document is written for peer review — including by the Lighter t
 assumption we could not verify against a running LighterEVM, since LighterEVM is a young
 implementation and its docs/repo state is explicitly "not production-ready".
 
-**Status (2026-11-16): devnet 1.2.0 (chain 19 529).** The integration targets the devnet 1.2.0
-READ_CORE spec: market info carries `quoteMultiplier` + funding prefix sums, positions carry
-`lastFundingRatePrefixSum`, and selector `0x000A` exposes EVM order status — all verified live
-against the reset devnet on 2026-11-16. In-flight accounting is transaction-status driven with
-one transfer at a time, and a **settled-transfer lock**: pending requests are valued exactly and
-never lock; a settled request's async EVM-side leg cannot be attributed on-chain (a direct
-ERC-20 transfer is indistinguishable from the delivery), so the record clears when the wallet
-has grown by at least the outstanding leg amount (accepted residual: known limitation 2).
-All 84 offline Lighter tests pass
-(LighterLib 37 + ALighter unit 39 + EAppsLighter unit 8), the 10
-fork tests pass at `LIGHTER_BLOCK = 390_000`, and the live suite locks the 1.2.0 response
-shapes and verifies NAV exactness against the funded tester pool, with
-precompile/predeploy returns mocked via `vm.mockCall` on the fork (Foundry cannot execute the
-client-side precompile when forking).
+**Status (2026-11-30): devnet 1.3.0 (chain 19 529).** The integration targets the devnet 1.3.0
+bridged-USDC (`wUSDC`) deployment. The 1.2.0 READ_CORE layout is unchanged: market info carries
+`quoteMultiplier` + funding prefix sums, positions carry `lastFundingRatePrefixSum`, and selector
+`0x000A` exposes EVM order status. In-flight accounting is transaction-status driven with one
+transfer at a time and a request-to-landing lock. All 84 offline Lighter tests pass, the 10 fork
+tests pass at `LIGHTER_BLOCK = 580_000`, and the live format test verifies the new wUSDC address
+through `READ_CORE` selector `0x0004`. L1 gateway/call changes do not affect this EVM→Core-only
+integration; no code path handles the renumbered L1 error `21164`/`6001`.
 
 ## Scope
 
@@ -33,7 +27,7 @@ client-side precompile when forking).
 - Out of scope: L1⇄EVM bridging via adapters, ETH collateral, outcome markets, Lagoon-style
   off-chain NAV.
 
-## Chain facts (devnet 1.2.0 state, from the devnet changelog 2026-11-11, verified live 2026-11-16)
+## Chain facts (devnet 1.3.0 state, wUSDC address verified live 2026-11-30)
 
 | Property   | Value                                                                                     |
 | ---------- | ----------------------------------------------------------------------------------------- |
@@ -93,7 +87,7 @@ stable (see "Devnet vs stable addresses").
 | `0x6600…0001`                                | `EvmInteropManager`: user-facing token ops EVM⇄Core (since 1.2.0 a proxy to `0xc0d3c0d3…0001`) |
 | `0x6600…0009`                                | `EvmToCoreEntrypoint`: user-facing account/order writes (proxy to `0xc0d3c0d3…0009`)           |
 | `0x6600…000c`                                | Canonical WETH9 predeploy                                                                      |
-| `0xf2A5728d366c6d0f764Af612cD47F3608E2B4d5B` | Devnet USDC, `assetIndex = 3` (address unchanged by the 1.2.0 reset)                           |
+| `0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a` | Devnet bridged USDC (`wUSDC`), `assetIndex = 3` (changed by the 1.3.0 reset)                   |
 
 READ_CORE calls are `abi.encodePacked(uint16 selector, args)` in **true packed form** (e.g. 23
 bytes for account info = 2-byte selector + 20-byte address + 1-byte bool; 32-byte-padded variants
@@ -134,7 +128,7 @@ acceptedAmount)` for deposits, `abi.encode(uint64 orderIndex)` for createOrder,
 | `0x0001` | account info      | `address, bool` (packed, 23 B) | `(uint8 accountType, uint48 accountIndex, uint48 masterAccountIndex, address l1Address, address evmAddress, int128 collateralBaseAmount)` — shared USDC margin, 6-dec; **excludes isolated margin**                                                                                                                                                                                                                        |
 | `0x0002` | decimals          | `uint32 assetIndex`            | `uint8` decimals (USDC → 6)                                                                                                                                                                                                                                                                                                                                                                                                |
 | `0x0003` | L1 token          | `uint32 assetIndex`            | L1 token address                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `0x0004` | EVM token         | `uint32 assetIndex`            | EVM token address (USDC idx 3 → `0xf2A5…4d5B`)                                                                                                                                                                                                                                                                                                                                                                             |
+| `0x0004` | EVM token         | `uint32 assetIndex`            | EVM token address (USDC idx 3 → `0x1084…BE1a`)                                                                                                                                                                                                                                                                                                                                                                             |
 | `0x0005` | market info       | `uint16 marketId`              | **devnet 1.2.0 layout:** `(uint8 marketType, uint32 baseAssetId, uint32 quoteAssetId, uint32 takerFee, uint32 makerFee, uint64 minBaseAmount, uint64 minQuoteAmount, uint32 liquidationFee, uint64 indexPrice, uint64 markPrice, uint32 quoteMultiplier, int64 fundingRatePrefixSum, uint64 lastFundingRoundTimestamp)` — quoteMultiplier is 1..10000 for perps (verified live: 1 for all four devnet markets), 0 for spot |
 | `0x0006` | spot balance      | —                              | (unused; perps only)                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `0x0007` | position          | `address, bool, uint16` (25 B) | **devnet 1.2.0 layout:** `(int64 size, uint56 entryQuote, uint16 initialMarginFraction, uint64 totalOrderCount, uint64 totalPositionTiedOrderCount, uint8 marginMode /*0 cross, 1 iso*/, int128 allocatedMargin /*6-dec USDC since 1.1.0, was 12-dec*/, int64 lastFundingRatePrefixSum)` — the trailing `lastFundingRatePrefixSum` was added in 1.2.0                                                                      |
@@ -835,21 +829,36 @@ No extension/adapter storage (Rigoblock hard rule).
 
 ## Deployment wiring
 
-- `VERSION` is `4.5.2` (`MixinConstants.sol`); `ALighter._REQUIRED_VERSION = "4.5.2"`;
-  `extensionsMapSalt22`. This follows the 4.5.1/salt21 pair (deployed 2026-11-17, in-flight
-  landing threshold fix); the 2026-11-19 record-lifecycle fix (a new transfer requires the
-  previous record to have cleared) changes `LighterLib` → `EAppsLighter` and `ALighter`, so
-  both a new ExtensionsMap and a new implementation are required. Final shape:
+- `VERSION` is `4.5.0` (`MixinConstants.sol`); `ALighter._REQUIRED_VERSION = "4.5.0"`;
+  `extensionsMapSalt20`. The 1.3.0 reset wiped every Lighter deployment, and the 4.5.1/4.5.2
+  implementations were never deployed on any other chain, so the fresh multi-chain train reuses
+  the unreleased 4.5.0/salt20 identity. Final shape:
   sequential per-status handling (`0`/`1`/`2`/unknown), one transfer at a time, the lock spanning
   request-to-landing in both directions (pending included — orders and `updateUnitaryValue` never
   blocked), and `balanceSnapshot` cleared only when `wallet >= snapshot + outstanding`.
-  `getLighterTrackedMarkets` lives in `EAppsLighter` (`IEAppsLighter`). The devnet 1.1.0 reset (2026-10-26)
-  wiped every previously deployed train (4.6.0–4.6.4 existed only on the old devnet), so after
-  merging `development` (at 4.4.7/salt19) the unreleased train was renumbered to the next
+  `getLighterTrackedMarkets` lives in `EAppsLighter` (`IEAppsLighter`). The devnet 1.1.0 reset
+  (2026-10-26) wiped every previously deployed train (4.6.0–4.6.4 existed only on the old devnet),
+  so after merging `development` (at 4.4.7/salt19) the unreleased train was renumbered to the next
   version/salt pair: 4.5.0 / `extensionsMapSalt20`. (History: 4.6.1 = ENavView removal +
   per-chain EApps split + deterministic-read `LighterLib`; 4.6.2 = view/method removals;
   4.6.3 = NAV-loop purge redesign; 4.6.4 = EOracle TWAP rounding fix, issue #967.)
-- `extensionsMapSalt` is `extensionsMapSalt21`. The 1.1.0 read-ABI breaking changes (envelope +
+- **Devnet 1.3.0 redeployed (2026-11-30).** `LighterConstants.USDC` and the test fixtures use wUSDC
+  `0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a`, verified through `READ_CORE(0x0004)`. Deployed:
+  ExtensionsMap `0x15bd6b7d707ae6eF0745d2108471Ce3A1f81B0B7`, SmartPool
+  `0x4d1593Afed29Bd4E8eff0077127B7e05aEE4Fddc`, EAppsLighter
+  `0x7617eFB6B420F3e2e83c8A8ADC38805cB051a9E2`, ALighter
+  `0x7508f6d10385e9adfa3dB536Aa63F01F87a141cC`, EOracle
+  `0xf7fC669e6356277F0a62b5c1DBd141F431550e27`, ECrosschain
+  `0x819A798FD646d1E03500C968661865D277997712`. Authority/factory wiring and all eight adapter
+  selectors were registered by `scripts/lighter/setup_devnet.ts`. Tester pool
+  `0xDfd37B9CB3Fe398cff586e4eC94D4471e52ACF46` answers `VERSION() = "4.5.0"`; 100 wUSDC was
+  minted into shares and 50 wUSDC deposited to Core. Both live format and NAV-exactness tests pass.
+  Independently recomputing the pool address from the factory's canonical embedded proxy metadata
+  reproduces this exact address, confirming deterministic deployment. The setup script derives the
+  same init code through `readArtifact("RigoblockPoolProxy")`; the standalone proxy now has an
+  explicit canonical-registry entry, and `test/factory/RigoblockPool.ProxyFactory.spec.ts` locks
+  this address as a regression assertion. No event lookup is required.
+- The earlier 1.1.0 train used `extensionsMapSalt21`. Its read-ABI breaking changes (envelope +
   position layout) changed `LighterLib` → `EAppsLighter` and `LighterTypes` → `ALighter`
   (`_REQUIRED_VERSION` bump) → new ExtensionsMap → new implementation, all in the same train.
 - Chain 19 529 added to `PRODUCTION_CHAIN_IDS` in `rocketh/config.ts` with the Safe singleton
@@ -916,7 +925,9 @@ No extension/adapter storage (Rigoblock hard rule).
   cannot be piped (rocketh's prompt executor refuses non-TTY stdin); run the underlying task
   directly non-interactively instead:
   `env -u SOLIDITY_SETTINGS npx hardhat deploy --tags extensions --network lighterevm-devnet --skip-prompts`
-  (the wrapper task does not forward `--skip-prompts`, and `--network lighter` is invalid — the
+  After deployment, `env -u SOLIDITY_SETTINGS npx hardhat run scripts/lighter/setup_devnet.ts --network lighterevm-devnet`
+  wires Authority and the factory, creates the tester pool, and funds/deposits 100/50 wUSDC when
+  the deployer has a sufficient faucet balance. The wrapper task does not forward `--skip-prompts`, and `--network lighter` is invalid — the
   network name is `lighterevm-devnet`; `lighter` is only the `foundry.toml` fork alias).
 - **Devnet rewire executed after the 4.6.1 redeploy (2026-10-23, deployer key `0x080f…1fA6`).**
   Redeployed contracts (salt22 ExtensionsMap at `0x895B1082865E34194be6aF6119E31B7df58C090B`,
@@ -1246,7 +1257,7 @@ No extension/adapter storage (Rigoblock hard rule).
 | Suite          | File                                                                                                              | Status                                                                                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unit (offline) | `test/extensions/ALighterUnit.t.sol`, `test/libraries/LighterLib.t.sol`, `test/extensions/EAppsLighterUnit.t.sol` | 73 tests, run in CI (the EAppsLighter suite deploys the full pool offline so the extension is covered even without `LIGHTER_DEVNET_RPC_URL`)      |
-| Fork (devnet)  | `test/extensions/ALighterFork.t.sol` + `test/fixtures/LighterDeploymentFixture.sol`                               | **10 tests pass** at `LIGHTER_BLOCK = 390_000`; requires `LIGHTER_DEVNET_RPC_URL` — a missing or wrong-chain URL fails setUp loudly (never skips) |
+| Fork (devnet)  | `test/extensions/ALighterFork.t.sol` + `test/fixtures/LighterDeploymentFixture.sol`                               | **10 tests pass** at `LIGHTER_BLOCK = 580_000`; requires `LIGHTER_DEVNET_RPC_URL` — a missing or wrong-chain URL fails setUp loudly (never skips) |
 | Live (devnet)  | `test/extensions/ALighterLive.t.sol`                                                                              | **2 tests** against the live devnet RPC (no fork, no mocks); setUp asserts the endpoint chainid is 19529                                          |
 
 The live suite exists because READ_CORE (`0x6600…0000`) is a **native precompile with no code**
@@ -1258,7 +1269,7 @@ calls the devnet RPC directly through the `vm.rpc` cheatcode instead of forking:
   types and asserting semantic invariants (USDC decimals 6, USDC token address, perp
   `marketType == 0`, account index consistency between 0x0001 and 0x0009, unknown-reqId status 0).
 - `testLive_NavExactness` independently recomputes the NAV of the tester pool
-  `0x0CD1eb6ACc12F24aD190a2708a7FEe3f23389adc` from live precompile reads and asserts **bit-exact
+  `0xDfd37B9CB3Fe398cff586e4eC94D4471e52ACF46` from live precompile reads and asserts **bit-exact
   equality** with the pool's on-chain `getAppTokenBalances` result. On the pre-reset devnet this
   was verified live against the funded pool `0x7Bcea99B…` (30 802 160 == 30 802 160, 6-dec
   USDC). Since the 1.1.0 reset it skips until the pool holds a Core account (funded via
@@ -1325,7 +1336,7 @@ errors, check `eth_getCode` on `0x6600…0001` at the pin and bump `LIGHTER_BLOC
 ## Devnet vs stable addresses
 
 The docs state the `0x6600…` predeploy layout and chain ID are stable across devnet → public
-testnet → mainnet. The **devnet USDC address (`0xf2A5…4d5B`) and its asset index (3) are
+testnet → mainnet. The **devnet wUSDC address (`0x1084…BE1a`) and its asset index (3) are
 devnet-only** — like `HYPER_USDC`, it must be re-verified and updated when the next LighterEVM
 network launches, and the `LighterConstants` values carry a devnet-only comment saying so.
 
