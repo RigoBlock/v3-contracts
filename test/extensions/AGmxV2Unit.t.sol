@@ -491,8 +491,8 @@ contract AGmxV2UnitTest is Test {
         assertGt(proxy.activeTokenPosition(address(0)), 0, "native payout token must be NAV-tracked");
     }
 
-    /// @notice Fully non-WETH collateral and PnL does not activate native tracking.
-    function test_CreateIncreaseOrder_NonWethExposure_DoesNotTrackNative() public {
+    /// @notice Fully non-WETH exposure still tracks native ETH for execution-fee refunds.
+    function test_CreateIncreaseOrder_NonWethExposure_TracksNativeForFeeRefunds() public {
         address indexToken = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e;
         address collateral = makeAddr("collateral");
         vm.deal(address(proxy), 1 ether);
@@ -514,7 +514,7 @@ contract AGmxV2UnitTest is Test {
         IBaseOrderUtils.CreateOrderParams memory params = _buildCreateOrderParams(market, collateral, true);
         proxy.exec(abi.encodeWithSelector(IAGmxV2.createOrder.selector, params));
 
-        assertEq(proxy.activeTokenPosition(address(0)), 0, "native token must remain untracked");
+        assertGt(proxy.activeTokenPosition(address(0)), 0, "native fee refunds must be NAV-tracked");
     }
 
     /// @notice SPY/USD is priced via the hardcoded fallback feed. When that feed is past

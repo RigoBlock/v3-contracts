@@ -33,7 +33,7 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
     using SafeTransferLib for address;
     using ApplicationsLib for ApplicationsSlot;
 
-    string private constant _REQUIRED_VERSION = "4.4.1";
+    string private constant _REQUIRED_VERSION = "4.5.0";
 
     address private immutable _adapter;
 
@@ -93,9 +93,6 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
 
         // Track the PnL token so keeper-driven closes/liquidations remain visible to NAV.
         address pnlToken = params.isLong ? market.longToken : market.shortToken;
-        if (params.addresses.initialCollateralToken == WRAPPED_NATIVE || pnlToken == WRAPPED_NATIVE) {
-            _trackToken(address(0));
-        }
         if (pnlToken != params.addresses.initialCollateralToken) {
             _trackToken(pnlToken);
         }
@@ -152,6 +149,9 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
         params.referralCode = bytes32(0);
         params.dataList = new bytes32[](0);
 
+        // Every order can refund unused execution fees as native ETH, independently of its
+        // collateral and PnL tokens. Track native before the asynchronous keeper settlement.
+        _trackToken(address(0));
         _ensureWeth(wethAmount);
         WRAPPED_NATIVE.safeTransfer(orderVault, wethAmount);
         // Register the saved callback only when it changed; liquidations and ADLs use this mapping.
@@ -181,6 +181,7 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
         // still trigger the rebate callback.
         uint256 feeTopUp = GmxAdapterLib.computeExecutionFee(false);
         if (feeTopUp > 0) {
+            _trackToken(address(0));
             _ensureWeth(feeTopUp);
             WRAPPED_NATIVE.safeTransfer(
                 address(BaseOrderHandler(payable(address(GMX_ROUTER.orderHandler()))).orderVault()),
@@ -274,9 +275,8 @@ contract AGmxV2 is IAGmxV2, IMinimumVersion, ReentrancyGuardTransient {
         }
     }
 
-    /// @dev Adds `token` to the pool's active-tokens set for NAV visibility. Called at order-create
-    ///  time because keeper settlement does not invoke the adapter. Native ETH is tracked explicitly
-    ///  because keeper-created liquidation and ADL orders unwrap WETH payouts.
+    /// @dev Adds `token` to the pool's active-tokens set for NAV visibility before asynchronous
+    ///  keeper settlement, which does not invoke the adapter.
     function _trackToken(address token) private {
         StorageLib.activeTokensSet().addUnique(IEOracle(address(this)), token, StorageLib.pool().baseToken);
     }

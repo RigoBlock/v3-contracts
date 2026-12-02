@@ -9,6 +9,7 @@ import {GmxCallbackLib} from "../libraries/GmxCallbackLib.sol";
 library GmxClaimableHelpers {
     struct ClaimableCollateralStatus {
         uint256 amount;
+        uint256 navAmount;
         bool hasPending;
     }
 
@@ -60,7 +61,9 @@ library GmxClaimableHelpers {
             // move past block.timestamp. Treat it as not-yet-matured rather than reverting.
             uint256 timeDiff = block.timestamp > maturityTime ? block.timestamp - maturityTime : 0;
             if (timeDiff <= ds.getUint(GmxCallbackLib.CLAIMABLE_COLLATERAL_DELAY_KEY)) {
-                status.hasPending = claimed < amount;
+                status.navAmount = amount > claimed ? amount - claimed : 0;
+                status.hasPending = status.navAmount > 0;
+                return status;
             } else {
                 factor = _FLOAT_PRECISION;
             }
@@ -70,6 +73,7 @@ library GmxClaimableHelpers {
 
         uint256 adjusted = (amount * factor) / _FLOAT_PRECISION;
         status.amount = adjusted > claimed ? adjusted - claimed : 0;
+        status.navAmount = status.amount;
         // A partial-factor claim can leave claimed < amount with nothing left to claim.
         status.hasPending = status.amount > 0 || status.hasPending;
     }

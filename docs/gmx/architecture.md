@@ -238,22 +238,22 @@ a feedless token in any of them is a hard revert, not a silent exclusion.
 | ----------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------- |
 | Collateral                          | Pool wallet → GMX OrderVault / DataStore position | Order execution (decrease/liquidation/ADL); `claimCollateral` for withheld rebates | Yes                               |
 | PnL token (directional)             | Unrealized inside the GMX position                | Keeper-driven closes and liquidations send it to the pool wallet directly          | **No** — pre-tracked at admission |
-| Native ETH                          | WETH collateral in the GMX position               | Keeper-created liquidation/ADL orders unwrap the WETH payout                       | **No** — pre-tracked at admission |
+| Native ETH                          | WETH collateral/PnL or unused WETH execution fee  | Liquidation/ADL unwraps and keeper execution-fee refunds                           | **No** — pre-tracked at admission |
 | Funding tokens (both market tokens) | GMX DataStore `CLAIMABLE_FUNDING_AMOUNT` bucket   | Only via `claimFundingFees`, which calls `_trackToken` BEFORE transferring         | Yes (claim)                       |
 | IndexToken                          | Never held                                        | Never transferred; priced by GMX's provider for position valuation only            | n/a                               |
 
 **Ungated paths must be pre-tracked.** The PnL token can arrive WITHOUT any
-adapter call (keeper-driven closes/liquidations), which is why
-`createOrder` tracks it at admission, alongside `address(0)` when collateral or directional
-PnL is WETH, because either token can be unwrapped by keeper-created liquidation/ADL orders.
+adapter call (keeper-driven closes/liquidations), which is why `createOrder` tracks it at
+admission. Every order also tracks `address(0)`: keeper-created liquidation/ADL orders can unwrap
+WETH collateral or PnL, and any order can refund unused execution fees as native ETH regardless of
+its collateral or PnL token. `updateOrder` repeats native activation when topping up the fee.
 `EGmxCallback.afterOrderExecution` records claimable-collateral keys and markets, while `receive()`
 only accepts native currency: neither activates native ETH in the pool's active-token set. In
-addition, `GmxLib` appends a one-wei native-ETH balance while an open or pending position can pay
-WETH collateral or directional PnL, so `purgeInactiveTokensAndApps` cannot remove native ETH
-during relevant exposure. Order fees, funding, claimable balances, a WETH pool base token, and
-unrelated active WETH wallet balances do not retain the sentinel, and native ETH can prune
-naturally after relevant exposure ends. If a native payout arrived untracked, there would be
-a window where the wallet balance is invisible to NAV and minters could dilute existing holders.
+addition, `GmxLib` appends a one-wei native-ETH balance whenever an open position or pending order
+contributes balances, so `purgeInactiveTokensAndApps` cannot remove native ETH during GMX exposure.
+Funding or claimable balances without a position/order, a WETH pool base token, and unrelated active
+WETH wallet balances do not retain the sentinel; native ETH prunes naturally after all GMX exposure
+ends. Native liquidation/ADL payouts and execution-fee refunds therefore remain visible to NAV.
 
 **Pre-claim funding is valued independently of tracking.** Claimable funding
 appears in NAV via the `GMX_V2_POSITIONS` app-balance read (`GmxLib`), which

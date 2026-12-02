@@ -12,7 +12,7 @@ import {ISmartPool} from "../../contracts/protocol/ISmartPool.sol";
 import {IECrosschain} from "../../contracts/protocol/extensions/adapters/interfaces/IECrosschain.sol";
 import {ECrosschain} from "../../contracts/protocol/extensions/ECrosschain.sol";
 import {CrosschainLib} from "../../contracts/protocol/libraries/CrosschainLib.sol";
-import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
+import {MockERC20} from "../../contracts/test/MockERC20.sol";
 import {OpType, DestinationMessageParams} from "../../contracts/protocol/types/Crosschain.sol";
 
 /// @title ECrosschainFuzz - Fuzz tests for ECrosschain.donate security

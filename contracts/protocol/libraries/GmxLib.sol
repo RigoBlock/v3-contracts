@@ -33,14 +33,14 @@ library GmxLib {
     }
 
     function getGmxPositionBalances(address account) internal view returns (AppTokenBalance[] memory balances) {
-        (AppTokenBalance[] memory posBal, bool positionTracksNative) = _getExecutedPositionBalances(account);
-        (AppTokenBalance[] memory ordBal, bool orderTracksNative) = _getPendingOrderBalances(account);
+        AppTokenBalance[] memory posBal = _getExecutedPositionBalances(account);
+        AppTokenBalance[] memory ordBal = _getPendingOrderBalances(account);
         AppTokenBalance[] memory cbBal = _getClaimableBalances(account);
 
         uint256 total = posBal.length + ordBal.length + cbBal.length;
         if (total == 0) return balances;
 
-        bool trackNative = positionTracksNative || orderTracksNative;
+        bool trackNative = posBal.length != 0 || ordBal.length != 0;
         balances = new AppTokenBalance[](total + (trackNative ? 1 : 0));
         uint256 offset = _copyBalances(balances, 0, posBal);
         offset = _copyBalances(balances, offset, ordBal);
@@ -63,16 +63,14 @@ library GmxLib {
         }
     }
 
-    function _getExecutedPositionBalances(
-        address account
-    ) private view returns (AppTokenBalance[] memory balances, bool trackNative) {
+    function _getExecutedPositionBalances(address account) private view returns (AppTokenBalance[] memory balances) {
         Position.Props[] memory positions = Reader(_GMX_READER).getAccountPositions(
             DataStore(_GMX_DATA_STORE),
             account,
             0,
             type(uint256).max
         );
-        if (positions.length == 0) return (balances, false);
+        if (positions.length == 0) return balances;
 
         (
             ReaderPositionUtils.PositionInfo[] memory posInfos,
@@ -80,7 +78,7 @@ library GmxLib {
             MarketUtils.MarketPrices[] memory marketPrices
         ) = _fetchPositionInfos(positions, account);
 
-        if (posInfos.length == 0) return _collateralOnlyBalances(positions, marketStructs);
+        if (posInfos.length == 0) return _collateralOnlyBalances(positions);
 
         return _buildPositionBalances(posInfos, marketStructs, marketPrices);
     }
@@ -89,12 +87,11 @@ library GmxLib {
         ReaderPositionUtils.PositionInfo[] memory posInfos,
         Market.Props[] memory marketStructs,
         MarketUtils.MarketPrices[] memory marketPrices
-    ) private pure returns (AppTokenBalance[] memory balances, bool trackNative) {
+    ) private pure returns (AppTokenBalance[] memory balances) {
         AppTokenBalance[] memory tmp = new AppTokenBalance[](posInfos.length * 3);
         uint256 count;
         for (uint256 i; i < posInfos.length; ++i) {
             count = _appendGmxPosBalances(tmp, count, posInfos[i], marketStructs[i], marketPrices[i]);
-            if (_positionUsesWrappedNative(posInfos[i].position, marketStructs[i])) trackNative = true;
         }
         balances = new AppTokenBalance[](count);
         for (uint256 i; i < count; ++i) {
@@ -209,23 +206,14 @@ library GmxLib {
             }
         }
 
-        bool hasPendingCollateral;
-        address pendingCollateralToken;
         for (uint256 i; i < keyCount; ++i) {
             bytes32 key = callbackData.claimableCollateralKeys.values[i];
             GmxCallbackLib.ClaimableCollateralInfo memory info = callbackData.claimableCollateralInfo[key];
             GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers
                 .getClaimableCollateralAmount(key, info, account);
-            if (status.amount > 0) {
-                tmp[count++] = AppTokenBalance({token: info.token, amount: status.amount.toInt256()});
-            } else if (!hasPendingCollateral && status.hasPending) {
-                hasPendingCollateral = true;
-                pendingCollateralToken = info.token;
+            if (status.navAmount > 0) {
+                tmp[count++] = AppTokenBalance({token: info.token, amount: status.navAmount.toInt256()});
             }
-        }
-
-        if (count == 0 && hasPendingCollateral) {
-            tmp[count++] = AppTokenBalance({token: pendingCollateralToken, amount: 1});
         }
 
         balances = new AppTokenBalance[](count);
@@ -234,25 +222,20 @@ library GmxLib {
         }
     }
 
-    function _getPendingOrderBalances(
-        address account
-    ) private view returns (AppTokenBalance[] memory balances, bool trackNative) {
+    function _getPendingOrderBalances(address account) private view returns (AppTokenBalance[] memory balances) {
         ReaderUtils.OrderInfo[] memory orders;
         try Reader(_GMX_READER).getAccountOrders(DataStore(_GMX_DATA_STORE), account, 0, type(uint256).max) returns (
             ReaderUtils.OrderInfo[] memory result
         ) {
             orders = result;
         } catch {
-            return (balances, false);
+            return balances;
         }
 
         uint256 n = orders.length;
-        if (n == 0) return (balances, false);
+        if (n == 0) return balances;
 
         AppTokenBalance[] memory tmp = new AppTokenBalance[](n * 2);
-        address[] memory markets = new address[](n);
-        Market.Props[] memory marketStructs = new Market.Props[](n);
-        uint256 marketCount;
         uint256 count;
 
         for (uint256 i; i < n; ++i) {
@@ -270,48 +253,12 @@ library GmxLib {
             if (fee > 0) {
                 tmp[count++] = AppTokenBalance({token: WRAPPED_NATIVE, amount: fee.toInt256()});
             }
-
-            (bool shouldTrackNative, uint256 newMarketCount) = _orderUsesWrappedNative(
-                orders[i].order,
-                markets,
-                marketStructs,
-                marketCount
-            );
-            marketCount = newMarketCount;
-            if (shouldTrackNative) trackNative = true;
         }
 
         balances = new AppTokenBalance[](count);
         for (uint256 i; i < count; ++i) {
             balances[i] = tmp[i];
         }
-    }
-
-    function _orderUsesWrappedNative(
-        Order.Props memory order,
-        address[] memory markets,
-        Market.Props[] memory marketStructs,
-        uint256 marketCount
-    ) private view returns (bool trackNative, uint256 newMarketCount) {
-        newMarketCount = marketCount;
-        if (order.addresses.initialCollateralToken == WRAPPED_NATIVE) return (true, newMarketCount);
-
-        uint256 seenAt = _findAddress(markets, marketCount, order.addresses.market);
-        if (seenAt == marketCount) {
-            try Reader(_GMX_READER).getMarket(DataStore(_GMX_DATA_STORE), order.addresses.market) returns (
-                Market.Props memory market
-            ) {
-                markets[marketCount] = order.addresses.market;
-                marketStructs[marketCount] = market;
-                newMarketCount = marketCount + 1;
-            } catch {
-                return (true, newMarketCount);
-            }
-        }
-        return (
-            (order.flags.isLong ? marketStructs[seenAt].longToken : marketStructs[seenAt].shortToken) == WRAPPED_NATIVE,
-            newMarketCount
-        );
     }
 
     function _appendGmxPosBalances(
@@ -381,26 +328,15 @@ library GmxLib {
     }
 
     function _collateralOnlyBalances(
-        Position.Props[] memory positions,
-        Market.Props[] memory marketStructs
-    ) private pure returns (AppTokenBalance[] memory balances, bool trackNative) {
+        Position.Props[] memory positions
+    ) private pure returns (AppTokenBalance[] memory balances) {
         balances = new AppTokenBalance[](positions.length);
         for (uint256 i; i < positions.length; ++i) {
             balances[i] = AppTokenBalance({
                 token: positions[i].addresses.collateralToken,
                 amount: positions[i].numbers.collateralAmount.toInt256()
             });
-            if (_positionUsesWrappedNative(positions[i], marketStructs[i])) trackNative = true;
         }
-    }
-
-    function _positionUsesWrappedNative(
-        Position.Props memory position,
-        Market.Props memory market
-    ) private pure returns (bool) {
-        return
-            position.addresses.collateralToken == WRAPPED_NATIVE ||
-            (position.flags.isLong ? market.longToken : market.shortToken) == WRAPPED_NATIVE;
     }
 
     function _ceilDiv(uint256 a, uint256 b) private pure returns (uint256) {

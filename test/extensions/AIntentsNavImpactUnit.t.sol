@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {UnitTestFixture} from "../fixtures/UnitTestFixture.sol";
 import {Constants} from "../../contracts/test/Constants.sol";
 import {AIntents} from "../../contracts/protocol/extensions/adapters/AIntents.sol";
-import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
+import {MockERC20} from "../../contracts/test/MockERC20.sol";
 import {IAIntents} from "../../contracts/protocol/extensions/adapters/interfaces/IAIntents.sol";
 import {IAuthority} from "../../contracts/protocol/interfaces/IAuthority.sol";
 import {IRigoblockPoolProxyFactory} from "../../contracts/protocol/interfaces/IRigoblockPoolProxyFactory.sol";
