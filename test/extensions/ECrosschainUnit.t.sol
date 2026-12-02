@@ -31,7 +31,7 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
-import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
+import {MockERC20} from "../../contracts/test/MockERC20.sol";
 
 /// @title ECrosschainUnit - Unit tests for Across integration components
 /// @notice Tests individual contract functionality without cross-chain simulation

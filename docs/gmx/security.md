@@ -57,7 +57,7 @@ All GMX-related storage writes happen through either `AGmxV2` (owner-only adapte
   - `params.addresses.initialCollateralToken` from the order struct (validated by GMX as a market token at execution time, and the market's `indexToken` must be priced before the order is accepted)
   - `pnlToken` derived from `GmxAdapterLib.getPnlToken(market, isLong)`, which reads the real GMX `Market.Props`
   - tokens passed by the pool owner to `claimFundingFees` / `claimCollateral` (owner-provided arrays)
-- `_trackToken(address(0))` runs at increase-order admission only when the collateral or directional PnL token is WETH, so native ETH from keeper-created liquidation/ADL unwraps is visible to NAV. Other tokens still require a pool price feed through `StorageLib.activeTokensSet().addUnique`.
+- `_trackToken(address(0))` runs at every order admission and execution-fee top-up. GMX can refund unused execution fees as native ETH regardless of the collateral or PnL token, and keeper-created liquidation/ADL orders can also unwrap WETH payouts. Other tokens still require a pool price feed through `StorageLib.activeTokensSet().addUnique`.
 - `_trackMarket(market)` stores only market addresses coming from the order struct or from GMX callback event data.
 - The 32-position limit in `GmxAdapterLib.assertPositionLimitNotReached` bounds the number of distinct position keys.
 
@@ -249,6 +249,8 @@ Returning stale Chainlink prices is intentionally accepted rather than zeroing P
 
 The `EGmxCallback` extension automatically tracks price-impact rebate collateral and accrued funding fees on fully-closed markets, so both value classes are reflected in NAV as soon as the relevant GMX execution events occur. The pool owner still calls `claimCollateral` / `claimFundingFees` to recover the assets, but NAV accounting no longer depends on those manual claims.
 
+**Unvested rebate valuation and late reductions.** Ordinary zero-factor, zero-reduction rebates contribute their remaining raw value during the vesting delay. This is intentionally optimistic: GMX's config keeper can apply a reduction at any time, including during the delay, and a burn before such a reduction can realize value that subsequently disappears. The next NAV computation after a configuration change uses the current factor/reduction-adjusted amount. A fixed haircut would be arbitrary, while zeroing unvested rebates would restore the original understatement and mint/dilution window. Operators should monitor GMX's factor and reduction configuration events.
+
 **Reader/oracle failures** are handled with graceful fallbacks (`try/catch` on Reader calls; zero-price guard in `_computeGmxNetCollateral`; collateral-only balances if `getAccountPositionInfoList` reverts). Collateral-only is an approximation, not a claim that the index token is worthless. Mint, burn, purge, and NAV updates remain available: there is no GMX-specific NAV lock or pool-level DoS when a feed fails. Changed v2.2.1 ABI types are imported from the pinned `2026-10-23-deployments` submodule.
 
 ---
@@ -305,6 +307,7 @@ The following findings were raised by an audit-agent review of `GmxLib.sol`.
 - **Description:** `GmxClaimableHelpers.getClaimableCollateralAmount` computes `block.timestamp - info.timeKey * CLAIMABLE_COLLATERAL_TIME_DIVISOR`. If GMX governance increases the divisor after a `timeKey` is recorded, the product can exceed `block.timestamp` and cause a panic underflow, reverting NAV queries.
 - **Status:** Fixed.
 - **Fix:** The subtraction is now saturated at zero (`block.timestamp > maturityTime ? ... : 0`), so an increased divisor is treated as "not yet vested" instead of reverting. The full claimable-collateral math still mirrors GMX's own `claimCollateral` logic for the vested case.
+- **Residual risk:** an increased divisor also postpones maturity, so the ordinary unvested branch can retain the remaining raw rebate in NAV beyond its original schedule. The immediately claimable amount remains zero during that postponement. This is an external-configuration timing risk; operators should monitor divisor changes alongside factor and reduction updates.
 
 ### 5. Collateral-only fallback approximates NAV during oracle/reader failures
 
@@ -316,8 +319,6 @@ The following findings were raised by an audit-agent review of `GmxLib.sol`.
 
 ### 6. External report dispositions and expected behavior
 
-- **Native liquidation/ADL payouts (low, fixed):** GMX can return the pool's residual collateral or directional PnL as native ETH after a keeper-created liquidation or ADL. The receiver is the pool, not the operator EOA. `address(0)` is activated at order admission when collateral or directional PnL is WETH. A one-wei sentinel prevents purging only while an open or pending position can pay WETH collateral or directional PnL; order fees, funding, claimable balances, unrelated WETH wallet balances, and the pool's base token do not retain it. Neither settlement nor a subsequent purge can make a relevant residual balance invisible to NAV. This was a real tracking omission, not a GMX-upgrade artifact.
-- **Unvested claimable collateral (low, fixed):** GMX price-impact rebates on closes vest over a five-day delay. While unvested, the pool owns the rebate but its adjusted claimable amount is zero. Previously, a purge in that window could drop the GMX app and hide the later-matured rebate. A one-wei sentinel now keeps the app active, and premature claims cannot remove the key. The new report describing a “matured rebate capture” at SmartPool 4.4.7 is a **duplicate** of this earlier unvested-collateral finding, not an independent issue. The PoC figures are hypothetical and do not demonstrate an actual attack or realistic loss.
 - **Dead-feed valuation (low, documented behavior):** a fork can demonstrate that collateral-only overstates a particular losing position, but it does not demonstrate inevitable economic loss; mint/burn activity or settlement is required for a holder to realize a loss. The approximation also understates profitable positions, so excluding collateral is not a symmetric fix. Admission being closed for new increases does not make the valuation error temporary or justify a pool-wide lock. The implementation recomputes actual PnL if the feed recovers; until then, the limitation persists and is accepted as described above. Reports restating this behavior, including permanent-feed-failure scenarios, are not new High-severity vulnerabilities. Assessments must use realistic value at risk and distinguish an accounting discrepancy from a demonstrated attack.
 
 ## Audit Notes

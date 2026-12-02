@@ -11,7 +11,7 @@ import {ISmartPoolActions} from "../../contracts/protocol/interfaces/v4/pool/ISm
 import {Escrow} from "../../contracts/protocol/deps/Escrow.sol";
 import {EscrowFactory} from "../../contracts/protocol/libraries/EscrowFactory.sol";
 import {CrosschainLib} from "../../contracts/protocol/libraries/CrosschainLib.sol";
-import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
+import {MockERC20} from "../../contracts/test/MockERC20.sol";
 import {OpType} from "../../contracts/protocol/types/Crosschain.sol";
 
 /// @title SyncEscrowRefund - Tests for escrow refund behavior

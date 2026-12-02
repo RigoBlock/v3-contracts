@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Test, console2} from "forge-std/Test.sol";
-import {MockERC20} from "../../contracts/mocks/MockERC20.sol";
+import {MockERC20} from "../../contracts/test/MockERC20.sol";
 import {IERC20} from "../../contracts/protocol/interfaces/IERC20.sol";
 import {SafeTransferLib} from "../../contracts/protocol/libraries/SafeTransferLib.sol";
 import {EscrowFactory, OpType} from "../../contracts/protocol/libraries/EscrowFactory.sol";

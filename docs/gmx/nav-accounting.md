@@ -236,17 +236,33 @@ The following are intentionally omitted; please do not report them:
 `_computeGmxNetCollateral` returns `int256`. Negative or zero net values do not add an uncertain
 liability; instead, the position reports one wei when it has no claimable funding entries. The
 non-empty balance prevents `purgeInactiveTokensAndApps` from dropping the GMX app while the position
-remains open, so recovery or liquidation proceeds remain visible. Unvested claimable collateral uses
-the same dust-sentinel protection until it vests, and premature claims do not remove its storage key.
-Pending status means either a positive adjusted claimable amount or ordinary zero-factor vesting
-inside the delay. GMX does not decrement the account's raw rebate key on claims, so a partial-factor
-claim can leave `claimed < amount` with nothing left to claim; such fully claimed keys and their
-sentinels are removed.
-A separate one-wei native-ETH entry is appended only while an open or pending position can pay
-WETH collateral or directional PnL. This prevents native ETH from being pruned when keeper-created
-liquidation/ADL orders can unwrap either payout token. Order fees, funding, claimable balances, a
-WETH pool base token, and unrelated active WETH wallet balances do not retain the sentinel, and
-native ETH can be pruned after relevant exposure ends.
+remains open, so recovery or liquidation proceeds remain visible. Ordinary unvested claimable
+collateral (zero factor and zero reduction) contributes its remaining raw `amount - claimed` to NAV
+during the delay, because GMX defaults such buckets to fully claimable after the delay if the factor
+and reduction remain zero. Its immediately claimable amount is still zero during vesting. Factor- or
+reduction-adjusted buckets keep the GMX claim-time math. The positive NAV amount prevents purging,
+and premature claims cannot remove the storage key. GMX does not decrement the account's raw rebate
+key on claims, so a partial-factor claim can leave `claimed < amount` with nothing left to claim;
+such fully claimed keys are removed.
+
+**Late-reduction risk.** GMX's config keeper can set a reduction factor at any time, including during
+the delay. The remaining raw value is therefore an optimistic valuation while the factor and
+reduction remain zero. If a reduction arrives, the next NAV computation immediately replaces the raw amount with the
+current factor/reduction-adjusted amount. No arbitrary haircut is applied: it would substitute a
+different valuation error, while returning to zero would restore the original mint/dilution window.
+Operators should monitor GMX's factor and reduction configuration events for tracked rebates.
+
+**Time-divisor changes.** If GMX increases `CLAIMABLE_COLLATERAL_TIME_DIVISOR` after a key is
+recorded, the recomputed maturity can move into the future. The saturated `timeDiff = 0` branch then
+keeps the remaining raw value in NAV beyond the original vesting schedule while the immediately
+claimable amount remains zero. This is the same external-configuration timing risk as a late
+reduction, extended over a potentially longer window; operators should monitor divisor changes too.
+
+A separate one-wei native-ETH entry is appended whenever an open position or pending order
+contributes balances. This covers keeper-created liquidation/ADL unwraps and unused execution-fee
+refunds, both of which can arrive as native ETH regardless of the collateral or PnL token. Funding
+or claimable balances without a position/order, a WETH pool base token, and unrelated active WETH
+wallet balances do not retain the sentinel; native ETH can be pruned after all GMX exposure ends.
 
 ## Collateral Token Tracking Design
 
@@ -289,7 +305,7 @@ Fork tests assert that shorts on markets with a feedless market token revert `To
 The `EGmxCallback` extension closes the two NAV gaps described above. It receives GMX `afterOrderExecution` callbacks from approved GMX controllers and writes two pieces of data into pool storage:
 
 1. **`trackedMarkets`** — markets that currently have an open position or still owe claimable funding fees. `GmxLib` iterates this set at NAV time and queries `CLAIMABLE_FUNDING_AMOUNT` for both market tokens, so post-close funding fees remain visible.
-2. **`claimableCollateralKeys`** — recorded `(market, token, timeKey)` keys where a decrease/liquidation/ADL created a non-zero `CLAIMABLE_COLLATERAL_AMOUNT`. `GmxLib` applies the same factor/reduction/claimed math GMX uses at claim time, so withheld rebates remain in NAV until they are claimed.
+2. **`claimableCollateralKeys`** — recorded `(market, token, timeKey)` keys where a decrease/liquidation/ADL created a non-zero `CLAIMABLE_COLLATERAL_AMOUNT`. `GmxLib` includes the remaining raw value of ordinary unvested buckets and applies GMX's factor/reduction/claimed math to adjusted buckets, so withheld rebates remain in NAV until they are claimed.
 
 The callback is routed via `ExtensionsMap` with `shouldDelegatecall = true`, so it runs in the pool's storage context. Its `onlyGmxController` modifier rejects any caller that is not flagged as a `CONTROLLER` in the GMX `RoleStore`.
 

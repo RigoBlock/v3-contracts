@@ -248,9 +248,9 @@ contract AGmxV2ForkTest is Test {
     // Tests — adapter metadata
     // =========================================================================
 
-    /// @notice The adapter must report the required protocol version as 4.4.1.
+    /// @notice The adapter requires the implementation and GMX NAV extension with native refund tracking.
     function test_RequiredVersion() public view {
-        assertEq(IMinimumVersion(address(agmxV2)).requiredVersion(), "4.4.1");
+        assertEq(IMinimumVersion(address(agmxV2)).requiredVersion(), "4.5.0");
     }
 
     /// @notice The v2.2.1 router uses the unchanged live DataStore, RoleStore, and controller role.
@@ -1612,6 +1612,13 @@ contract AGmxV2ForkTest is Test {
         return p;
     }
 
+    function _usdcShortIncreaseParams() private pure returns (IBaseOrderUtils.CreateOrderParams memory) {
+        IBaseOrderUtils.CreateOrderParams memory p = _shortIncreaseParams();
+        p.addresses.initialCollateralToken = ARB_USDC;
+        p.numbers.initialCollateralDeltaAmount = 1_000e6;
+        return p;
+    }
+
     /// @dev Returns a default CreateOrderParams for a WETH long full-close market decrease.
     function _defaultDecreaseParams() private pure returns (IBaseOrderUtils.CreateOrderParams memory) {
         return
@@ -1893,34 +1900,7 @@ contract AGmxV2ForkTest is Test {
         // Give pool USDC for collateral (execution fee is already covered by WETH from setUp)
         deal(ARB_USDC, pool, 2_000e6);
 
-        IBaseOrderUtils.CreateOrderParams memory p = IBaseOrderUtils.CreateOrderParams({
-            addresses: IBaseOrderUtils.CreateOrderParamsAddresses({
-                receiver: address(0),
-                cancellationReceiver: address(0),
-                callbackContract: address(0),
-                uiFeeReceiver: address(0),
-                market: GMX_ETH_USD_MARKET,
-                initialCollateralToken: ARB_USDC,
-                swapPath: new address[](0)
-            }),
-            numbers: IBaseOrderUtils.CreateOrderParamsNumbers({
-                sizeDeltaUsd: SIZE_DELTA_USD,
-                initialCollateralDeltaAmount: 1_000e6,
-                triggerPrice: 0,
-                acceptablePrice: 0, // market short: accept any price (no lower bound)
-                executionFee: 0,
-                callbackGasLimit: 0,
-                minOutputAmount: 0,
-                validFromTime: 0
-            }),
-            orderType: Order.OrderType.MarketIncrease,
-            decreasePositionSwapType: Order.DecreasePositionSwapType.NoSwap,
-            isLong: false, // short position with USDC collateral
-            shouldUnwrapNativeToken: false,
-            autoCancel: false,
-            referralCode: bytes32(0),
-            dataList: new bytes32[](0)
-        });
+        IBaseOrderUtils.CreateOrderParams memory p = _usdcShortIncreaseParams();
 
         vm.prank(poolOwner);
         bytes32 orderKey = IAGmxV2(pool).createOrder(p);
@@ -1990,6 +1970,34 @@ contract AGmxV2ForkTest is Test {
         assertTrue(foundNative, "native ETH must remain active during GMX exposure");
     }
 
+    /// @notice A non-WETH order retains native tracking through a pending-order purge, so the
+    ///  keeper's native execution-fee refund is visible to NAV after execution.
+    function test_NativeFeeRefund_NonWethExposure_RemainsActiveAfterPendingPurge() public {
+        vm.prank(poolOwner);
+        bytes32 orderKey = IAGmxV2(pool).createOrder(_usdcShortIncreaseParams());
+
+        vm.prank(poolOwner);
+        ISmartPoolOwnerActions(pool).purgeInactiveTokensAndApps();
+        assertEq(_gmxEAppsTokenBalance(address(0)), 1, "pending order must retain the native sentinel");
+
+        _executeOrder(orderKey, GMX_ETH_USD_MARKET);
+        assertGt(pool.balance, 0, "keeper must refund unused execution fee as native ETH");
+
+        vm.prank(poolOwner);
+        ISmartPoolOwnerActions(pool).purgeInactiveTokensAndApps();
+        assertEq(_gmxEAppsTokenBalance(address(0)), 1, "open position must retain the native sentinel");
+
+        ISmartPoolState.ActiveTokens memory active = ISmartPoolState(pool).getActiveTokens();
+        bool foundNative;
+        for (uint256 i; i < active.activeTokens.length; ++i) {
+            if (active.activeTokens[i] == address(0)) {
+                foundNative = true;
+                break;
+            }
+        }
+        assertTrue(foundNative, "native fee refund must remain NAV-tracked");
+    }
+
     /// @notice Native ETH can be pruned again after all GMX exposure is gone.
     function test_NativeToken_PrunesAfterAllGmxExposureEnds() public {
         vm.startPrank(poolOwner);
@@ -2014,35 +2022,7 @@ contract AGmxV2ForkTest is Test {
     function test_EApps_AfterExecution_ReturnsWethBalance_UsdcCollateral() public {
         deal(ARB_USDC, pool, 2_000e6);
 
-        // Open a short position backed by USDC collateral.
-        IBaseOrderUtils.CreateOrderParams memory p = IBaseOrderUtils.CreateOrderParams({
-            addresses: IBaseOrderUtils.CreateOrderParamsAddresses({
-                receiver: address(0),
-                cancellationReceiver: address(0),
-                callbackContract: address(0),
-                uiFeeReceiver: address(0),
-                market: GMX_ETH_USD_MARKET,
-                initialCollateralToken: ARB_USDC,
-                swapPath: new address[](0)
-            }),
-            numbers: IBaseOrderUtils.CreateOrderParamsNumbers({
-                sizeDeltaUsd: SIZE_DELTA_USD,
-                initialCollateralDeltaAmount: 1_000e6,
-                triggerPrice: 0,
-                acceptablePrice: 0, // market short: accept any price
-                executionFee: 0,
-                callbackGasLimit: 0,
-                minOutputAmount: 0,
-                validFromTime: 0
-            }),
-            orderType: Order.OrderType.MarketIncrease,
-            decreasePositionSwapType: Order.DecreasePositionSwapType.NoSwap,
-            isLong: false,
-            shouldUnwrapNativeToken: false,
-            autoCancel: false,
-            referralCode: bytes32(0),
-            dataList: new bytes32[](0)
-        });
+        IBaseOrderUtils.CreateOrderParams memory p = _usdcShortIncreaseParams();
         vm.prank(poolOwner);
         bytes32 orderKey = IAGmxV2(pool).createOrder(p);
         _executeOrder(orderKey, GMX_ETH_USD_MARKET);
@@ -2063,8 +2043,8 @@ contract AGmxV2ForkTest is Test {
         assertTrue(found, "GMX app must appear with USDC-collateral short position");
         assertEq(
             _gmxEAppsTokenBalance(address(0)),
-            0,
-            "WETH base token alone must not retain native ETH for USDC-only GMX exposure"
+            1,
+            "USDC-only GMX exposure must retain native ETH for execution-fee refunds"
         );
     }
 
@@ -2914,9 +2894,11 @@ contract AGmxV2ForkTest is Test {
         for (uint256 i = 0; i < apps.length; i++) {
             if (uint256(apps[i].appType) == uint256(Applications.GMX_V2_POSITIONS)) {
                 found = true;
-                assertEq(apps[i].balances.length, 1);
+                assertEq(apps[i].balances.length, 2);
                 assertEq(apps[i].balances[0].token, mkt.longToken);
                 assertEq(apps[i].balances[0].amount, int256(fundingAmount));
+                assertEq(apps[i].balances[1].token, mkt.longToken);
+                assertEq(apps[i].balances[1].amount, int256(collateralAmount));
             }
         }
         assertTrue(found, "GMX_V2_POSITIONS entry must be present");
