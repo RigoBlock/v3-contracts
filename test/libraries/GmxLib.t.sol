@@ -1547,6 +1547,42 @@ contract GmxLibTest is Test {
         assertEq(GmxAdapterLib.claimableCollateralAmount(amountKey, address(this)), 0);
     }
 
+    function test_UnvestedCollateral_FullyClaimed_ReturnsZero() public {
+        uint256 timeKey = block.timestamp + 1;
+        uint256 amount = 0.5 ether;
+        bytes32 amountKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_AMOUNT_KEY, MARKET, COL_TOKEN, timeKey, address(this))
+        );
+        bytes32 claimedKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMED_COLLATERAL_AMOUNT_KEY, MARKET, COL_TOKEN, timeKey, address(this))
+        );
+
+        GmxCallbackLib.GmxCallbackSlot storage cb = GmxCallbackLib.gmxCallbackData();
+        cb.claimableCollateralInfo[amountKey] = GmxCallbackLib.ClaimableCollateralInfo({
+            token: COL_TOKEN,
+            market: MARKET,
+            timeKey: timeKey
+        });
+
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector), abi.encode(uint256(0)));
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector, amountKey), abi.encode(amount));
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector, claimedKey), abi.encode(amount));
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, GmxCallbackLib.CLAIMABLE_COLLATERAL_TIME_DIVISOR_KEY),
+            abi.encode(uint256(1))
+        );
+
+        GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers.getClaimableCollateralAmount(
+            amountKey,
+            cb.claimableCollateralInfo[amountKey],
+            address(this)
+        );
+        assertEq(status.amount, 0);
+        assertEq(status.navAmount, 0);
+        assertFalse(status.hasPending);
+    }
+
     /// @notice If GMX increases CLAIMABLE_COLLATERAL_TIME_DIVISOR after the timeKey
     ///  is recorded, the raw subtraction can underflow. The library must keep the bucket
     ///  unvested without reverting: zero claimable now, with its raw value retained in NAV.
