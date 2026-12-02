@@ -2682,9 +2682,9 @@ graceful-fs@^4.1.11, graceful-fs@^4.1.6, graceful-fs@^4.2.0:
   integrity sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==
 
 hardhat-deploy@^2.0.26:
-  version "2.0.27"
-  resolved "https://registry.yarnpkg.com/hardhat-deploy/-/hardhat-deploy-2.0.27.tgz#5025fd6680d2fda4a9a05918c998fb929104dff5"
-  integrity sha512-breTXp9lurmmAhRRnf7ftNTgxl+3xMj7gEdqQb8bhixrVjg1UmigTESTVjkqH/TrZy30L7qRkzxFTJBAvDsHvA==
+  version "2.4.0"
+  resolved "https://registry.yarnpkg.com/hardhat-deploy/-/hardhat-deploy-2.4.0.tgz#1e136e527e1482d969218dcac49b29c4f11f8180"
+  integrity sha512-tKVi9blTrId3Pnoj8Xh78gqp5vh2DYo5ytYr+JZ2ZWRhckEl7sujROZSlMWApJT3ks1P+YirtT0W3E7q5pp3RA==
   dependencies:
     "@nomicfoundation/hardhat-zod-utils" "^3.0.4"
     commander "^15.0.0"
