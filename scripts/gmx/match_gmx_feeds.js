@@ -1,4 +1,4 @@
-const fs = require("fs");
+import fs from "fs";
 
 const configText = fs.readFileSync(
   "lib/gmx-synthetics/config/tokens.ts",

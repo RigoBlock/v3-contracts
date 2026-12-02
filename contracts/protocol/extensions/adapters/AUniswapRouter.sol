@@ -111,9 +111,10 @@ contract AUniswapRouter is IAUniswapRouter, IMinimumVersion, AUniswapDecoder, Re
     }
 
     /// @inheritdoc IAUniswapRouter
-    /// @notice Is not reentrancy-protected, as will revert in PositionManager.
-    /// @dev Delegatecall-only for extra safety, to pervent accidental user liquidity locking.
-    function modifyLiquidities(bytes calldata unlockData, uint256 deadline) external override onlyDelegateCall {
+    function modifyLiquidities(
+        bytes calldata unlockData,
+        uint256 deadline
+    ) external override nonReentrant onlyDelegateCall {
         (bytes calldata actions, bytes[] calldata params) = unlockData.decodeActionsRouterParams();
 
         // caching for gas savings

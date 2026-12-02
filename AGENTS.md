@@ -164,6 +164,15 @@ When making changes:
 4. Test on forks before proposing changes
 5. Never break storage layout!
 
+## Security Review Checklist
+
+Before writing a new vulnerability report or treating a PoC as a live finding:
+
+1. Read the "Known Issues (do not report)" section in `docs/SECURITY_AUDIT_RESPONSES.md` and the relevant integration's `KNOWN_ISSUES.md` / security documentation. Do not resubmit accepted behavior, documented limitations, or findings already fixed in the current branch.
+2. Verify the exact current code and regression tests, not only an old commit or a self-written PoC. Distinguish a confirmed state transition from a hypothetical attack scenario and quantify realistic rather than inflated exposure.
+3. Check the bug-bounty exclusions and trust model before assigning severity. Oracle manipulation, malicious Uniswap hooks, operator-crafted inputs, and other explicitly excluded preconditions are not protocol vulnerabilities.
+4. Document the disposition of every audit-agent finding, including why a proposed fix would break symmetry, availability, or the protocol specification. Do not change that specification without asking first.
+
 ## Resources
 
 - **Documentation**: https://docs.rigoblock.com

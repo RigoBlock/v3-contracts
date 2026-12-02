@@ -392,7 +392,7 @@ contract AGmxV2UnitTest is Test {
     }
 
     function test_CreateOrder_CallerExecutionFeeIsOverridden() public {
-        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
+        address indexToken = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e;
         vm.deal(address(proxy), 1 ether);
         _mockCreateOrderInfrastructure();
         vm.mockCall(
@@ -433,7 +433,7 @@ contract AGmxV2UnitTest is Test {
     }
 
     function test_CreateIncreaseOrder_MappedIndexToken_Succeeds() public {
-        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db; // LIT / USD
+        address indexToken = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e; // SPY / USD
         vm.deal(address(proxy), 1 ether);
 
         _mockCreateOrderInfrastructure();
@@ -467,7 +467,7 @@ contract AGmxV2UnitTest is Test {
 
     /// @notice WETH directional PnL activates native tracking even with non-WETH collateral.
     function test_CreateIncreaseOrder_NonWethCollateral_WethPnl_TracksNative() public {
-        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
+        address indexToken = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e;
         address collateral = makeAddr("collateral");
         vm.deal(address(proxy), 1 ether);
         _mockCreateOrderInfrastructure();
@@ -493,7 +493,7 @@ contract AGmxV2UnitTest is Test {
 
     /// @notice Fully non-WETH collateral and PnL does not activate native tracking.
     function test_CreateIncreaseOrder_NonWethExposure_DoesNotTrackNative() public {
-        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
+        address indexToken = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e;
         address collateral = makeAddr("collateral");
         vm.deal(address(proxy), 1 ether);
         _mockCreateOrderInfrastructure();
@@ -517,11 +517,11 @@ contract AGmxV2UnitTest is Test {
         assertEq(proxy.activeTokenPosition(address(0)), 0, "native token must remain untracked");
     }
 
-    /// @notice LIT/USD is priced via the hardcoded fallback feed. When that feed is past
+    /// @notice SPY/USD is priced via the hardcoded fallback feed. When that feed is past
     ///  the 26h staleness bound the index token is unpriced and the increase must revert.
     function test_CreateIncreaseOrder_StaleFallbackIndexToken_Reverts() public {
-        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db; // LIT / USD
-        address litFeed = 0x569dCA98c58d7A89cEE87801805A8EaAf2C72B5b;
+        address indexToken = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e; // SPY / USD
+        address spyFeed = 0x46306F3795342117721D8DEd50fbcF6DF2b3cc10;
         vm.warp(1_700_000_000);
         vm.deal(address(proxy), 1 ether);
 
@@ -538,7 +538,7 @@ contract AGmxV2UnitTest is Test {
             abi.encode("no price feed")
         );
         vm.mockCall(
-            litFeed,
+            spyFeed,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 27 hours, uint80(1))
         );
@@ -552,8 +552,8 @@ contract AGmxV2UnitTest is Test {
     /// @notice SPY regression at the exposure gate: fallback feed updated just past its
     ///  24h heartbeat (+25s jitter) but within the 26h bound must NOT block the increase.
     function test_CreateIncreaseOrder_HeartbeatJitterFallbackIndexToken_Succeeds() public {
-        address indexToken = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db; // LIT / USD
-        address litFeed = 0x569dCA98c58d7A89cEE87801805A8EaAf2C72B5b;
+        address indexToken = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e; // SPY / USD
+        address spyFeed = 0x46306F3795342117721D8DEd50fbcF6DF2b3cc10;
         vm.warp(1_700_000_000);
         vm.deal(address(proxy), 1 ether);
 
@@ -570,7 +570,7 @@ contract AGmxV2UnitTest is Test {
             abi.encode("no price feed")
         );
         vm.mockCall(
-            litFeed,
+            spyFeed,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 24 hours - 25 seconds, uint80(1))
         );

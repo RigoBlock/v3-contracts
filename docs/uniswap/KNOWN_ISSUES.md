@@ -50,7 +50,9 @@ Anyone can then take them via a UR command where the pool pays (the pool approve
 Permit2 → UR). This is a dust/footgun risk, not a drain of un-backed value: the
 tokens left on the UR are counted in pool NAV while they sit on the router.
 Mitigation: always end plans with `SWEEP(token, pool, 1)`. See
-`test_Execute_PayPortionFullPrecision_ToPool_Succeeds` for the canonical pattern.
+`test_Execute_PayPortionFullPrecision_ToPool_Succeeds` for the canonical pattern. This recipient
+risk concerns currency payouts, not the `MINT_POSITION` NFT owner, whose post-execution owner is
+checked independently.
 
 ### Decoder records path endpoints, not intermediates
 

@@ -19,21 +19,20 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
 2. **Match them to Chainlink USD aggregators**
 
    ```bash
-   node scripts/gmx/find_fallback_feeds.js <markets-config-file> <feeds-json-file>
+   node scripts/gmx/fetch_chainlink_feeds.js
+   node scripts/gmx/find_fallback_feeds.js <feeds-json-file>
    ```
 
-   - `markets-config-file`: local copy of the GMX markets config
-     (`lib/gmx-synthetics/config/markets.ts`).
-   - `feeds-json-file`: local Chainlink feeds list for Arbitrum
-     (`scripts/gmx/feeds-arbitrum-mainnet.json`).
+   `fetch_chainlink_feeds.js` downloads the current official Chainlink Arbitrum
+   registry into `scripts/gmx/feeds-arbitrum-mainnet.json`. The matcher resolves
+   GMX's current `tokens.ts` format, including synthetic index-token addresses,
+   and produces `scripts/gmx/gmx_fallback_feeds.json`.
 
-   Produces `scripts/gmx/gmx_fallback_feeds.json`.
-
-   **Merging:** if `gmx_fallback_feeds.json` already exists, newly discovered
-   entries are merged in and any previously-mapped entry that is still missing
-   a GMX price feed is preserved. This prevents accidental data loss when a
-   token is temporarily discoverable through a different path or when you add
-   manual mappings.
+   **Merging and pruning:** newly discovered entries are merged with existing
+   mappings only while GMX cannot price them. Mappings are pruned when GMX's
+   provider now has a price, when a feed proxy has no Arbitrum code, or when the
+   index token is the zero address. Every selected proxy is checked on-chain
+   before it can reach the generated registry.
 
 3. **Compute GMX multipliers**
 
@@ -84,18 +83,18 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
    Production deployments use 200 optimizer runs. Always check sizes with:
 
    ```bash
-   FOUNDRY_OPTIMIZER_RUNS=200 forge build --sizes
+   SOLIDITY_SETTINGS='{"optimizer":{"enabled":true,"runs":200}}' npx hardhat compile
+   npx hardhat codesize --skipcompile true
    ```
 
    The default Foundry profile (`optimizer_runs = 1_000_000` in `foundry.toml`)
-   reports smaller contracts, so it is misleading for deployability checks.
+   reports different bytecode sizes, so it must not be used for deployability checks.
 
 ## Notes
 
-- The lookup is a **batched address-nibble grouping**. Entries are split by the
-  first hex digit of the token address (`uint160(token) >> 156`) and then
-  compared directly inside each bucket. This is gas-efficient and compact enough
-  to deploy at 200 optimizer runs.
+- The lookup is a **direct token-to-packed-feed mapping**. The
+  `GMX_FALLBACK_LOOKUP_START` / `GMX_FALLBACK_LOOKUP_END` markers are required by
+  the generator to replace only the lookup body; keep them in the contract.
 - `getFallbackPriceFeed` returns a packed `Feed` (`uint168`);
   callers decode it as `address(feed) << 8 | exponent`, where `multiplier = 10 ** exponent`.
   The token address is the caller's input, so it is not copied back out.
@@ -133,6 +132,11 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
 - When the list grows, the generate script re-balances the buckets automatically.
   Adding many new tokens may eventually require moving the registry to an
   external module; the current design is intended to fit the release set.
+- **Missing means unreadable by Rigoblock, not unpriced by GMX.** GMX primarily executes many
+  markets with signed Chainlink Data Stream reports. Discovery only checks GMX's on-chain
+  Chainlink provider, which Rigoblock can read during NAV. Data Stream-only markets are rejected
+  by `AGmxV2.createOrder` unless a validated fallback entry exists, because NAV otherwise could
+  not value their PnL. The fallback registry is not a list of all GMX markets.
 - **Bug bounty scope.** The mapping is generated and verified against chain state at
   the pinned `Constants.ARB_GMX_BLOCK`. Mapping changes that result solely from bumping the
   pinned block (stale Chainlink Data Streams, GMX deprecating synthetic tokens) are

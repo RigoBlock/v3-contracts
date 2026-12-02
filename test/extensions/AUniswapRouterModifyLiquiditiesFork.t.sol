@@ -26,6 +26,7 @@ import {IEApps} from "../../contracts/protocol/extensions/adapters/interfaces/IE
 import {IEOracle} from "../../contracts/protocol/extensions/adapters/interfaces/IEOracle.sol";
 import {EnumerableSet} from "../../contracts/protocol/libraries/EnumerableSet.sol";
 import {StorageLib} from "../../contracts/protocol/libraries/StorageLib.sol";
+import {ReentrancyGuardTransient} from "../../contracts/protocol/libraries/ReentrancyGuardTransient.sol";
 
 import {Actions} from "@uniswap/v4-periphery/src/libraries/Actions.sol";
 import {ActionConstants} from "@uniswap/v4-periphery/src/libraries/ActionConstants.sol";
@@ -79,7 +80,7 @@ contract DeltaHook is IHooks {
         BalanceDelta,
         BalanceDelta,
         bytes calldata
-    ) external pure returns (bytes4, BalanceDelta) {
+    ) external virtual returns (bytes4, BalanceDelta) {
         return (IHooks.afterAddLiquidity.selector, BalanceDelta.wrap(0));
     }
 
@@ -128,6 +129,31 @@ contract DeltaHook is IHooks {
 
     function afterDonate(address, PoolKey calldata, uint256, uint256, bytes calldata) external pure returns (bytes4) {
         return IHooks.afterDonate.selector;
+    }
+}
+
+contract ReentrantHook is DeltaHook {
+    address private immutable pool;
+    bool public reentrancyBlocked;
+
+    constructor(address pool_) {
+        pool = pool_;
+    }
+
+    function afterAddLiquidity(
+        address,
+        PoolKey calldata,
+        ModifyLiquidityParams calldata,
+        BalanceDelta,
+        BalanceDelta,
+        bytes calldata
+    ) external override returns (bytes4, BalanceDelta) {
+        try IAUniswapRouter(pool).modifyLiquidities(abi.encode("", new bytes[](0)), block.timestamp) {} catch (
+            bytes memory reason
+        ) {
+            reentrancyBlocked = bytes4(reason) == ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
+        }
+        return (IHooks.afterAddLiquidity.selector, BalanceDelta.wrap(0));
     }
 }
 
@@ -462,6 +488,37 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         vm.prank(poolOwner);
         vm.expectRevert(abi.encodeWithSelector(IAUniswapRouter.LiquidityMintHookError.selector, hook));
         IAUniswapRouter(pool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
+    }
+
+    /// @notice A hook attempting to reenter modifyLiquidities is rejected by the shared transient
+    ///         guard. The hook catches the revert so the outer mint can complete normally.
+    function test_ModifyLiquidities_ReentrantHookCall_Blocked() public {
+        address hook = _mineReentrantHook();
+        vm.prank(poolOwner);
+        ISmartPoolOwnerActions(pool).setOwner(hook);
+        poolOwner = hook;
+        PoolKey memory hookPoolKey = PoolKey({
+            currency0: Currency.wrap(WETH),
+            currency1: Currency.wrap(USDC),
+            fee: 0,
+            tickSpacing: 60,
+            hooks: IHooks(hook)
+        });
+        IPositionManager(POSM).initializePool(hookPoolKey, SQRT_PRICE_WETH_USDC);
+
+        bytes memory unlockData = _encodeMintAndSettlePair(
+            hookPoolKey,
+            TICK_LOWER,
+            TICK_UPPER,
+            1e13,
+            type(uint128).max,
+            pool
+        );
+        vm.prank(poolOwner);
+        IAUniswapRouter(pool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
+
+        assertTrue(ReentrantHook(hook).reentrancyBlocked(), "reentrant call must hit the guard");
+        assertEq(IEApps(pool).getUniV4TokenIds().length, 1, "outer mint must complete");
     }
 
     /// @notice Ports the adapter-level PositionOwner check of "should not be able to increase
@@ -1117,6 +1174,25 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
             salt++;
         }
         hook = address(new DeltaHook{salt: bytes32(salt)}());
+    }
+
+    function _mineReentrantHook() private returns (address hook) {
+        uint160 requiredFlags = Hooks.AFTER_ADD_LIQUIDITY_FLAG;
+        uint160 excludedFlags = Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG |
+            Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG |
+            Hooks.AFTER_ADD_LIQUIDITY_RETURNS_DELTA_FLAG |
+            Hooks.AFTER_REMOVE_LIQUIDITY_RETURNS_DELTA_FLAG;
+        bytes32 initCodeHash = keccak256(abi.encodePacked(type(ReentrantHook).creationCode, abi.encode(pool)));
+        uint256 salt;
+        while (true) {
+            hook = vm.computeCreate2Address(bytes32(salt), initCodeHash, address(this));
+            uint160 flags = uint160(hook);
+            if (flags & requiredFlags == requiredFlags && flags & excludedFlags == 0) {
+                break;
+            }
+            salt++;
+        }
+        hook = address(new ReentrantHook{salt: bytes32(salt)}(pool));
     }
 
     function _encodeCloseCurrency(address currency) private pure returns (bytes memory) {

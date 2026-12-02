@@ -1,5 +1,5 @@
-const fs = require("fs");
-const { ethers } = require("ethers");
+import fs from "fs";
+import { ethers } from "ethers";
 
 const INPUT = "scripts/gmx/gmx_fallback_feeds_with_multipliers.json";
 const CONTRACT = "contracts/protocol/types/GmxFallback.sol";
@@ -12,7 +12,7 @@ const fallback = JSON.parse(fs.readFileSync(INPUT, "utf8"));
 
 // Sort by checksummed token address using numeric order, required by the batched lookup.
 const sorted = fallback
-  .map((e) => ({ ...e, token: ethers.utils.getAddress(e.indexToken) }))
+  .map((e) => ({ ...e, token: ethers.getAddress(e.indexToken) }))
   .sort((a, b) => {
     const aBig = BigInt.asUintN(160, BigInt(a.token));
     const bBig = BigInt.asUintN(160, BigInt(b.token));
@@ -36,61 +36,13 @@ function packEntry(e) {
   return `0x${packed.toString(16).padStart(42, "0")}`;
 }
 
-function firstNibble(token) {
-  return (BigInt.asUintN(160, BigInt(token)) >> 156n).toString(10);
-}
-
-function buildGroups() {
-  // Groups by leading hex nibble of the token address. Each branch is a small
-  // integer comparison, which is cheaper and more compact than comparing a
-  // full 20-byte boundary address.
-  const boundaries = [3, 7, 10, 13];
-  const groups = boundaries.map((bound) => ({ bound, entries: [] }));
-  const lastGroup = { entries: [] };
-
-  for (const e of sorted) {
-    const nibble = firstNibble(e.token);
-    let placed = false;
-    for (const g of groups) {
-      if (nibble < g.bound) {
-        g.entries.push(e);
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) lastGroup.entries.push(e);
-  }
-
-  return { bounded: groups, last: lastGroup };
-}
-
 function emitEntry(e) {
   const packed = packEntry(e);
-  return `        if (token == ${e.token}) packed = ${packed};`;
+  return `    if (token == ${e.token}) packed = ${packed};`;
 }
 
 function buildLookupBlock() {
-  const { bounded, last } = buildGroups();
-  const lines = [];
-
-  for (let i = 0; i < bounded.length; ++i) {
-    const g = bounded[i];
-    const keyword = i === 0 ? "if" : "} else if";
-    lines.push(`    ${keyword} (nibble < ${g.bound}) {`);
-    for (const e of g.entries) {
-      lines.push(emitEntry(e));
-    }
-  }
-
-  if (last.entries.length > 0) {
-    lines.push("    } else {");
-    for (const e of last.entries) {
-      lines.push(emitEntry(e));
-    }
-  }
-  lines.push("    }");
-
-  return lines.join("\n");
+  return sorted.map(emitEntry).join("\n");
 }
 
 function patchContract() {
@@ -269,7 +221,7 @@ function buildForkTestSection() {
     "    function _gmxTokenDecimals(address token) internal view returns (uint256) {",
     '        bytes32 prefix = keccak256(abi.encode("DATA_STREAM_MULTIPLIER"));',
     "        bytes32 key = keccak256(abi.encode(prefix, token));",
-    "        uint256 multiplier = IGmxDataStore(_GMX_DATA_STORE).getUint(key);",
+    "        uint256 multiplier = IDataStore(_GMX_DATA_STORE).getUint(key);",
     "        require(",
     "            multiplier != 0,",
     '            "missing GMX DATA_STREAM_MULTIPLIER at pinned ARB_BLOCK - token listed later? bump ForkBlocks.ARB_BLOCK"',
