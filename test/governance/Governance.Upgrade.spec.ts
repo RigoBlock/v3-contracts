@@ -8,7 +8,6 @@ import {
   StakeInfo,
   StakeStatus,
   TimeType,
-  VoteType,
   timeTravel,
 } from "../utils/utils";
 

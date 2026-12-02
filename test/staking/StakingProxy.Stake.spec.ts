@@ -426,14 +426,7 @@ describe("StakingProxy-Stake", async () => {
 
   describe("enterCatastrophicFailure", async () => {
     it("should enter emergency mode", async () => {
-      const {
-        grgToken,
-        stakingProxy,
-        grgTransferProxyAddress,
-        grgVault,
-        user1,
-        user2,
-      } = await setupTests();
+      const { grgVault, user1 } = await setupTests();
       await expect(grgVault.enterCatastrophicFailure()).to.be.revertedWith(
         "AUTHORIZABLE_SENDER_NOT_AUTHORIZED_ERROR",
       );
@@ -628,8 +621,8 @@ export class StakeInfo {
 
 export class StoredBalance {
   constructor(
-    public currentEpoch: Number,
-    public currentEpochBalance: Number,
-    public nextEpochBalance: Number,
+    public currentEpoch: number,
+    public currentEpochBalance: number,
+    public nextEpochBalance: number,
   ) {}
 }

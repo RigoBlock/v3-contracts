@@ -52,7 +52,9 @@ export default deployScript(
         ) => {
           // Hardhat signs eth_signTypedData_v4 locally via micro-eth-signer,
           // which requires an explicit primaryType field.
-          const primaryType = Object.keys(types).find((key) => key !== "EIP712Domain");
+          const primaryType = Object.keys(types).find(
+            (key) => key !== "EIP712Domain",
+          );
           if (!primaryType) throw new Error("EIP-712 primary type is required");
           return requestRpc({
             method: "eth_signTypedData_v4",
@@ -261,7 +263,7 @@ export default deployScript(
       { considerItAsFreshDeployment: true },
     );
 
-    const poolImplementation = await env.deploy(
+    await env.deploy(
       "SmartPool",
       {
         account: deployer,

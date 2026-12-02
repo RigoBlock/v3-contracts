@@ -247,9 +247,6 @@ describe("ProxyFactory", async () => {
 
     it("should revert when base token is not a contract", async () => {
       const { factory, user1 } = await setupTests();
-      const source =
-        "contract RogueToken { function decimals() external pure returns (uint8) { return 5; } }";
-      const rogueToken = await deployContract(user1 as any, source);
       await expect(
         factory.createPool("testpool", "TEST", user1.address),
       ).to.be.revertedWith("POOL_INITIALIZATION_FAILED_ERROR");

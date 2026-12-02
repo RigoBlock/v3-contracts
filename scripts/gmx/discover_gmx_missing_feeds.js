@@ -22,11 +22,6 @@ const priceProviderAbi = [
   "function getOraclePrice(address token, bytes memory data) external view returns (tuple(address token, uint256 min, uint256 max, uint256 timestamp, uint256 blockNumber))",
 ];
 
-const feedAbi = [
-  "function latestRoundData() external view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
-  "function decimals() external view returns (uint8)",
-];
-
 const MARKET_LIST_KEY = ethers.utils.keccak256(
   ethers.utils.defaultAbiCoder.encode(["string"], ["MARKET_LIST"]),
 );

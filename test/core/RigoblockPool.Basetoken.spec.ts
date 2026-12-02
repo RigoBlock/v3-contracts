@@ -318,8 +318,7 @@ describe("BaseTokenProxy", async () => {
         .to.emit(pool, "Transfer")
         .withArgs(ethersLib.ZeroAddress, user1.address, userTokens);
       expect(await pool.totalSupply()).to.be.not.eq(0n);
-      let poolGrgBalance;
-      poolGrgBalance = await grgToken.balanceOf(await pool.getAddress());
+      const poolGrgBalance = await grgToken.balanceOf(await pool.getAddress());
       // we executed 2 mints, so pool balance is double the first mint net of spread
       // TODO: verify why slight difference in last digits. Seems the mint results in slight difference due to spread rounding
       expect(poolGrgBalance).to.be.eq((tokenAmountIn - markup) * 2n);
@@ -452,7 +451,7 @@ describe("BaseTokenProxy", async () => {
 
   describe("burn 6-decimals pool", async () => {
     it("should burn tokens with 6-decimal base token", async () => {
-      const { pool, factory, oracle, user1, user2 } = await setupTests();
+      const { factory, oracle, user1, user2 } = await setupTests();
       const { ethers } = await network.getOrCreate();
       const source = `
             contract USDC {
