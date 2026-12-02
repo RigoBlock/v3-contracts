@@ -202,15 +202,23 @@ library Constants {
     /// @notice GMX v2 ETH/USD market token (GM:ETH-USDC) on Arbitrum.
     address internal constant ARB_GMX_ETH_USD_MARKET = 0x70d95587d40A2caf56bd97485aB3Eec10Bee6336;
 
-    /// @notice GMX v2 LIT/USD market token on Arbitrum (index token has no GMX on-chain
-    ///  price feed — priced through the hardcoded fallback feed in GmxFallback.sol).
+    /// @notice GMX v2 LIT/USD market token on Arbitrum.
     address internal constant ARB_GMX_LIT_USD_MARKET = 0x044dFE01863CE85f9ECd5639eE5485c90AC320FC;
 
     /// @notice LIT index token on Arbitrum.
     address internal constant ARB_LIT_TOKEN = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
 
-    /// @notice Chainlink LIT/USD fallback feed on Arbitrum (hardcoded in GmxFallback.sol).
+    /// @notice Chainlink LIT/USD fallback feed on Arbitrum.
     address internal constant ARB_LIT_FALLBACK_FEED = 0x569dCA98c58d7A89cEE87801805A8EaAf2C72B5b;
+
+    /// @notice GMX v2 SPY/USD market token on Arbitrum (uses the GmxFallback.sol price feed).
+    address internal constant ARB_GMX_SPY_USD_MARKET = 0xcBd4c1b0c89D50793c5A3e8d96d98FcB4f1B1c47;
+
+    /// @notice SPY index token on Arbitrum.
+    address internal constant ARB_SPY_TOKEN = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e;
+
+    /// @notice Chainlink SPY/USD fallback feed on Arbitrum (hardcoded in GmxFallback.sol).
+    address internal constant ARB_SPY_FALLBACK_FEED = 0x46306F3795342117721D8DEd50fbcF6DF2b3cc10;
 
     // Optimism - use shared constants
     address internal constant OPT_USDC = CrosschainTokens.OPT_USDC;

@@ -30,11 +30,11 @@ library ForkBlocks {
     ///      separate pin so they cannot invalidate unrelated market-state assumptions.
     uint256 internal constant ARB_BLOCK = 516_100_000;
 
-    /// @notice Arbitrum One block number for GMX v2.2.1 adapter fork tests (2026-11-30).
+    /// @notice Arbitrum One block number for GMX v2.2.1 adapter fork tests (2026-12-02).
     /// @dev Every GMX fork test creates its own fixture pool and positions at this block. The
     ///      fallback fork tests fail loudly with a "bump ForkBlocks.ARB_GMX_BLOCK" hint when a
     ///      synthetic token listed after this block is added to the fallback table.
-    uint256 internal constant ARB_GMX_BLOCK = 528_830_000;
+    uint256 internal constant ARB_GMX_BLOCK = 529_440_000;
 
     /// @notice HyperEVM block number for fork tests (2026-10, ~48.9M)
     uint256 internal constant HYPEREVM_BLOCK = 48_900_000;

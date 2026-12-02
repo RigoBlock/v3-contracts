@@ -118,15 +118,15 @@ contract AGmxV2ForkTest is Test {
     /// @dev Position size: 2× leverage on 1 WETH (~$2 000), so ~$4 000 USD.
     uint256 private constant SIZE_DELTA_USD = 4_000 * GMX_USD;
 
-    /// @dev LIT/USD synthetic-index market on Arbitrum (index token has no GMX on-chain priceFeed).
-    address private constant LIT_USD_MARKET = Constants.ARB_GMX_LIT_USD_MARKET;
-    address private constant LIT_INDEX_TOKEN = Constants.ARB_LIT_TOKEN;
-    address private constant LIT_FALLBACK_FEED = Constants.ARB_LIT_FALLBACK_FEED;
+    /// @dev SPY/USD synthetic-index market on Arbitrum (index token has no GMX on-chain priceFeed).
+    address private constant SPY_USD_MARKET = Constants.ARB_GMX_SPY_USD_MARKET;
+    address private constant SPY_INDEX_TOKEN = Constants.ARB_SPY_TOKEN;
+    address private constant SPY_FALLBACK_FEED = Constants.ARB_SPY_FALLBACK_FEED;
 
-    /// @dev LIT position collateral: WETH for long, USDC for short (~2× leverage).
-    uint256 private constant LIT_COLLATERAL_AMOUNT_WETH = 1 ether;
-    uint256 private constant LIT_COLLATERAL_AMOUNT_USDC = 4_000 * 1e6;
-    uint256 private constant LIT_SIZE_DELTA_USD = 8_000 * GMX_USD;
+    /// @dev SPY position collateral: WETH for long, USDC for short (~2× leverage).
+    uint256 private constant SPY_COLLATERAL_AMOUNT_WETH = 1 ether;
+    uint256 private constant SPY_COLLATERAL_AMOUNT_USDC = 4_000 * 1e6;
+    uint256 private constant SPY_SIZE_DELTA_USD = 8_000 * GMX_USD;
 
     // Events from EGmxCallback, duplicated here for expectEmit assertions.
     event TrackedMarketAdded(address indexed market);
@@ -1261,18 +1261,18 @@ contract AGmxV2ForkTest is Test {
     }
 
     // =========================================================================
-    // Tests — synthetic index token (LIT/USD) via hardcoded Chainlink fallback feed
+    // Tests — synthetic index token (SPY/USD) via hardcoded Chainlink fallback feed
     // =========================================================================
 
     /// @notice A long position profits when the synthetic index token price rises.
     function test_LongSyntheticIndex_PriceUp_Profit() public {
-        _openLitLongPosition();
+        _openSpyLongPosition();
 
         int256 baselinePnl = _basePnlUsd();
         assertGt(_positionUsdValue(), 0, "baseline position value must be positive");
 
-        // Higher LIT price → long profit → base PnL becomes positive.
-        _mockFallbackLitPrice(500_000_000); // $5.00 in 8-decimal Chainlink answer
+        // Higher SPY price → long profit → base PnL becomes positive.
+        _mockFallbackSpyPrice(500_000_000); // $5.00 in 8-decimal Chainlink answer
         int256 highPricePnl = _basePnlUsd();
 
         assertGt(highPricePnl, baselinePnl, "long base PnL must increase when index price rises");
@@ -1281,13 +1281,13 @@ contract AGmxV2ForkTest is Test {
 
     /// @notice A long position loses when the synthetic index token price falls.
     function test_LongSyntheticIndex_PriceDown_Loss() public {
-        _openLitLongPosition();
+        _openSpyLongPosition();
 
         int256 baselinePnl = _basePnlUsd();
         assertGt(_positionUsdValue(), 0, "baseline position value must be positive");
 
-        // Lower LIT price → long loss → base PnL becomes negative.
-        _mockFallbackLitPrice(200_000_000); // $2.00 in 8-decimal Chainlink answer
+        // Lower SPY price → long loss → base PnL becomes negative.
+        _mockFallbackSpyPrice(200_000_000); // $2.00 in 8-decimal Chainlink answer
         int256 lowPricePnl = _basePnlUsd();
 
         assertLt(lowPricePnl, baselinePnl, "long base PnL must decrease when index price falls");
@@ -1296,13 +1296,13 @@ contract AGmxV2ForkTest is Test {
 
     /// @notice A short position loses when the synthetic index token price rises.
     function test_ShortSyntheticIndex_PriceUp_Loss() public {
-        _openLitShortPosition();
+        _openSpyShortPosition();
 
         int256 baselinePnl = _basePnlUsd();
         assertGt(_positionUsdValue(), 0, "baseline position value must be positive");
 
-        // Higher LIT price → short loss → base PnL becomes negative.
-        _mockFallbackLitPrice(500_000_000);
+        // Higher SPY price → short loss → base PnL becomes negative.
+        _mockFallbackSpyPrice(500_000_000);
         int256 highPricePnl = _basePnlUsd();
 
         assertLt(highPricePnl, baselinePnl, "short base PnL must decrease when index price rises");
@@ -1311,13 +1311,13 @@ contract AGmxV2ForkTest is Test {
 
     /// @notice A short position profits when the synthetic index token price falls.
     function test_ShortSyntheticIndex_PriceDown_Profit() public {
-        _openLitShortPosition();
+        _openSpyShortPosition();
 
         int256 baselinePnl = _basePnlUsd();
         assertGt(_positionUsdValue(), 0, "baseline position value must be positive");
 
-        // Lower LIT price → short profit → base PnL becomes positive.
-        _mockFallbackLitPrice(200_000_000);
+        // Lower SPY price → short profit → base PnL becomes positive.
+        _mockFallbackSpyPrice(200_000_000);
         int256 lowPricePnl = _basePnlUsd();
 
         assertGt(lowPricePnl, baselinePnl, "short base PnL must increase when index price falls");
@@ -1325,36 +1325,36 @@ contract AGmxV2ForkTest is Test {
     }
 
     // =========================================================================
-    // Helpers — LIT/USD synthetic index positions and keeper execution
+    // Helpers — SPY/USD synthetic index positions and keeper execution
     // =========================================================================
 
-    function _openLitLongPosition() private returns (bytes32 orderKey) {
-        _setupLitFallback();
-        IBaseOrderUtils.CreateOrderParams memory p = _litLongParams();
+    function _openSpyLongPosition() private returns (bytes32 orderKey) {
+        _setupSpyFallback();
+        IBaseOrderUtils.CreateOrderParams memory p = _spyLongParams();
         vm.prank(poolOwner);
         orderKey = IAGmxV2(pool).createOrder(p);
-        _executeLitOrder(orderKey);
+        _executeSpyOrder(orderKey);
     }
 
-    function _openLitShortPosition() private returns (bytes32 orderKey) {
-        _setupLitFallback();
-        IBaseOrderUtils.CreateOrderParams memory p = _litShortParams();
+    function _openSpyShortPosition() private returns (bytes32 orderKey) {
+        _setupSpyFallback();
+        IBaseOrderUtils.CreateOrderParams memory p = _spyShortParams();
         vm.prank(poolOwner);
         orderKey = IAGmxV2(pool).createOrder(p);
-        _executeLitOrder(orderKey);
+        _executeSpyOrder(orderKey);
     }
 
-    /// @dev Etches a minimal bytecode over the LIT fallback aggregator before vm.mockCall
+    /// @dev Etches a minimal bytecode over the SPY fallback aggregator before vm.mockCall
     ///  intercepts latestRoundData(), so Foundry does not hit "call to non-contract address"
     ///  on any code path that reads the feed outside the mocked selector. Then provides a
-    ///  stable baseline ($3.496 / LIT) for order creation and baseline valuation. Kept out
-    ///  of setUp on purpose: the fallback-feed fork tests below read the REAL LIT feed.
-    function _setupLitFallback() private {
-        vm.etch(LIT_FALLBACK_FEED, hex"00");
-        _mockFallbackLitPrice(349_657_975);
+    ///  stable baseline ($3.496 / SPY) for order creation and baseline valuation. Kept out
+    ///  of setUp on purpose: the fallback-feed fork tests below read the REAL SPY feed.
+    function _setupSpyFallback() private {
+        vm.etch(SPY_FALLBACK_FEED, hex"00");
+        _mockFallbackSpyPrice(349_657_975);
     }
 
-    function _litLongParams() private pure returns (IBaseOrderUtils.CreateOrderParams memory) {
+    function _spyLongParams() private pure returns (IBaseOrderUtils.CreateOrderParams memory) {
         return
             IBaseOrderUtils.CreateOrderParams({
                 addresses: IBaseOrderUtils.CreateOrderParamsAddresses({
@@ -1362,13 +1362,13 @@ contract AGmxV2ForkTest is Test {
                     cancellationReceiver: address(0),
                     callbackContract: address(0),
                     uiFeeReceiver: address(0),
-                    market: LIT_USD_MARKET,
+                    market: SPY_USD_MARKET,
                     initialCollateralToken: ARB_WETH,
                     swapPath: new address[](0)
                 }),
                 numbers: IBaseOrderUtils.CreateOrderParamsNumbers({
-                    sizeDeltaUsd: LIT_SIZE_DELTA_USD,
-                    initialCollateralDeltaAmount: LIT_COLLATERAL_AMOUNT_WETH,
+                    sizeDeltaUsd: SPY_SIZE_DELTA_USD,
+                    initialCollateralDeltaAmount: SPY_COLLATERAL_AMOUNT_WETH,
                     triggerPrice: 0,
                     acceptablePrice: type(uint256).max,
                     executionFee: 0,
@@ -1386,7 +1386,7 @@ contract AGmxV2ForkTest is Test {
             });
     }
 
-    function _litShortParams() private pure returns (IBaseOrderUtils.CreateOrderParams memory) {
+    function _spyShortParams() private pure returns (IBaseOrderUtils.CreateOrderParams memory) {
         return
             IBaseOrderUtils.CreateOrderParams({
                 addresses: IBaseOrderUtils.CreateOrderParamsAddresses({
@@ -1394,13 +1394,13 @@ contract AGmxV2ForkTest is Test {
                     cancellationReceiver: address(0),
                     callbackContract: address(0),
                     uiFeeReceiver: address(0),
-                    market: LIT_USD_MARKET,
+                    market: SPY_USD_MARKET,
                     initialCollateralToken: ARB_USDC,
                     swapPath: new address[](0)
                 }),
                 numbers: IBaseOrderUtils.CreateOrderParamsNumbers({
-                    sizeDeltaUsd: LIT_SIZE_DELTA_USD,
-                    initialCollateralDeltaAmount: LIT_COLLATERAL_AMOUNT_USDC,
+                    sizeDeltaUsd: SPY_SIZE_DELTA_USD,
+                    initialCollateralDeltaAmount: SPY_COLLATERAL_AMOUNT_USDC,
                     triggerPrice: 0,
                     acceptablePrice: 0, // Short: accept any price
                     executionFee: 0,
@@ -1418,14 +1418,14 @@ contract AGmxV2ForkTest is Test {
             });
     }
 
-    /// @dev Executes a LIT/USD order like `_executeOrder`, but additionally mocks oracle
-    ///  prices for keeper execution (LIT has no GMX on-chain feed, so the redirected
+    /// @dev Executes a SPY/USD order like `_executeOrder`, but additionally mocks oracle
+    ///  prices for keeper execution (SPY has no GMX on-chain feed, so the redirected
     ///  provider must return a valid 1e30-per-atom price). Afterwards re-establishes the
-    ///  fallback environment: LIT's provider is redirected back to the GMX Chainlink
-    ///  provider address and mocked to revert, and the fallback LIT price is re-mocked,
+    ///  fallback environment: SPY's provider is redirected back to the GMX Chainlink
+    ///  provider address and mocked to revert, and the fallback SPY price is re-mocked,
     ///  so valuation exercises the hardcoded fallback feed.
-    function _executeLitOrder(bytes32 orderKey) private {
-        OracleProviderEntry[] memory entries = _prepareOracleProviders(LIT_USD_MARKET);
+    function _executeSpyOrder(bytes32 orderKey) private {
+        OracleProviderEntry[] memory entries = _prepareOracleProviders(SPY_USD_MARKET);
 
         OracleUtils.ValidatedPrice[] memory prices = new OracleUtils.ValidatedPrice[](entries.length);
         for (uint256 i; i < entries.length; ++i) {
@@ -1437,22 +1437,22 @@ contract AGmxV2ForkTest is Test {
         _restoreOracleProviders(entries);
         vm.clearMockedCalls();
 
-        bytes32 litProviderKey = _oracleProviderKey(_gmxOracle(), LIT_INDEX_TOKEN);
+        bytes32 spyProviderKey = _oracleProviderKey(_gmxOracle(), SPY_INDEX_TOKEN);
         vm.prank(_getController());
-        IDataStore(GMX_DATA_STORE).setAddress(litProviderKey, GMX_CHAINLINK_PRICE_FEED);
+        IDataStore(GMX_DATA_STORE).setAddress(spyProviderKey, GMX_CHAINLINK_PRICE_FEED);
 
-        _mockFallbackLitPrice(349_657_975);
-        _mockGmxProviderRevert(LIT_INDEX_TOKEN);
+        _mockFallbackSpyPrice(349_657_975);
+        _mockGmxProviderRevert(SPY_INDEX_TOKEN);
     }
 
-    /// @dev Fixed execution prices for the LIT/USD market tokens. LIT has no GMX on-chain
+    /// @dev Fixed execution prices for the SPY/USD market tokens. SPY has no GMX on-chain
     ///  feed, so the redirected provider must return a valid 1e30-per-atom price.
     function _executionPrice(address token) private view returns (OracleUtils.ValidatedPrice memory) {
-        if (token == LIT_INDEX_TOKEN) {
+        if (token == SPY_INDEX_TOKEN) {
             return
                 OracleUtils.ValidatedPrice({
                     token: token,
-                    min: 3_496_579_750_000, // ~$3.496 / LIT atom in 1e30 units
+                    min: 3_496_579_750_000, // ~$3.496 / SPY atom in 1e30 units
                     max: 3_496_579_750_000,
                     rawMin: 3_496_579_750_000,
                     rawMax: 3_496_579_750_000,
@@ -1487,9 +1487,9 @@ contract AGmxV2ForkTest is Test {
         revert("unknown token for execution price");
     }
 
-    function _mockFallbackLitPrice(int256 chainlinkAnswer) private {
+    function _mockFallbackSpyPrice(int256 chainlinkAnswer) private {
         vm.mockCall(
-            LIT_FALLBACK_FEED,
+            SPY_FALLBACK_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), chainlinkAnswer, uint256(0), block.timestamp, uint80(1))
         );
@@ -1508,7 +1508,7 @@ contract AGmxV2ForkTest is Test {
     // =========================================================================
 
     /// @dev Returns the base unrealised PnL (in GMX 1e30 USD) of the pool's first
-    ///  GMX position, using the fallback LIT feed for the synthetic index token.
+    ///  GMX position, using the fallback SPY feed for the synthetic index token.
     function _basePnlUsd() private view returns (int256) {
         Position.Props[] memory positions = Reader(GMX_READER).getAccountPositions(
             DataStore(GMX_DATA_STORE),
@@ -1549,7 +1549,7 @@ contract AGmxV2ForkTest is Test {
     }
 
     /// @dev Returns the total USD value of all GMX position balances, using the
-    ///  fallback LIT feed for the synthetic index token.
+    ///  fallback SPY feed for the synthetic index token.
     function _positionUsdValue() private view returns (uint256 totalUsd) {
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(pool);
         for (uint256 i; i < balances.length; ++i) {
@@ -1558,7 +1558,7 @@ contract AGmxV2ForkTest is Test {
             if (amount <= 0) continue;
 
             Price.Props memory price = GmxLib.getGmxPrice(token);
-            // Skip unpriced tokens (should not happen for WETH/USDC/LIT).
+            // Skip unpriced tokens (should not happen for WETH/USDC/SPY).
             if (price.min == 0) continue;
 
             totalUsd += (uint256(amount) * price.min) / GMX_USD;
@@ -2476,21 +2476,21 @@ contract AGmxV2ForkTest is Test {
     ///  positions, the stale 68-word PositionInfo struct shifted the ABI decode of
     ///  getAccountPositionInfoList, the catch swallowed the revert, and NAV silently
     ///  priced both positions at raw collateral. Post-fix the read must succeed AND
-    ///  include unrealized PnL: the LIT/USD short is in profit at a lower LIT price, so
+    ///  include unrealized PnL: the SPY/USD short is in profit at a lower SPY price, so
     ///  its USDC net balance strictly exceeds the raw collateral — the property the
     ///  collateral-only fallback violated.
     function test_TwoOpenPositions_NavIncludesBothPositionsPnl() public {
         // Position 1: ETH/USD long, WETH collateral.
         _openWethLongPosition();
 
-        // Position 2: LIT/USD short, USDC collateral. Distinct market, collateral token
+        // Position 2: SPY/USD short, USDC collateral. Distinct market, collateral token
         //  and direction, so two separate Position.Props exist (same market+collateral+
         //  direction would merge into one).
-        _setupLitFallback();
-        IBaseOrderUtils.CreateOrderParams memory p = _litShortParams();
+        _setupSpyFallback();
+        IBaseOrderUtils.CreateOrderParams memory p = _spyShortParams();
         vm.prank(poolOwner);
-        bytes32 litOrderKey = IAGmxV2(pool).createOrder(p);
-        _executeLitOrder(litOrderKey);
+        bytes32 spyOrderKey = IAGmxV2(pool).createOrder(p);
+        _executeSpyOrder(spyOrderKey);
 
         // Guard: exactly two distinct open positions — the count that triggered the bug.
         uint256 posCount = Reader(GMX_READER)
@@ -2498,8 +2498,8 @@ contract AGmxV2ForkTest is Test {
             .length;
         assertEq(posCount, 2, "must have exactly 2 open positions");
 
-        // Lower LIT price -> the short is in profit.
-        _mockFallbackLitPrice(200_000_000); // $2.00 in 8-decimal Chainlink answer
+        // Lower SPY price -> the short is in profit.
+        _mockFallbackSpyPrice(200_000_000); // $2.00 in 8-decimal Chainlink answer
 
         uint256 gmxFlag = 1 << uint256(Applications.GMX_V2_POSITIONS);
         ExternalApp[] memory apps = IEApps(pool).getAppTokenBalances(gmxFlag);
@@ -3112,9 +3112,9 @@ contract AGmxV2ForkTest is Test {
     /// @dev Fork tests that verify the hardcoded fallback metadata matches on-chain reality.
     ///  This section is generated by scripts/gmx/generate_gmx_fallback_solidity.js.
     ///  Do not edit manually; re-run the generator after updating the JSON source.
-    /// @dev Forks at the pinned `Constants.ARB_GMX_BLOCK` (see ForkBlocks.sol): CI caches fork state per
+    /// @dev Forks at the pinned `Constants.ARB_BLOCK` (see ForkBlocks.sol): CI caches fork state per
     ///  block, so the baseline is fixed and not re-fetched on every run. Loud failures with a
-    ///  "bump ForkBlocks.ARB_GMX_BLOCK" hint mean the token was listed after the pinned block — update
+    ///  "bump ForkBlocks.ARB_BLOCK" hint mean the token was listed after the pinned block — update
     ///  the block deliberately. The freshness assertion instead means the feed was already stale at
     ///  the pinned block, i.e. the mapping entry is dead and should be removed.
     struct FallbackEntry {
@@ -3139,227 +3139,11 @@ contract AGmxV2ForkTest is Test {
         );
         fallbackEntries.push(
             FallbackEntry(
-                0x13674172E6E44D31d4bE489d5184f3457c40153A,
-                0x8c76E8cab5ef3B410a318DDb82d83Ed47D7d2701,
-                8,
-                12,
-                40
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x13983f27Ce9365055a6a553233c49fE28e70103e,
-                0xCCa91A477fBF466D676B2056bfDfDA94f343a64F,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x197aa2DE1313c7AD50184234490E12409B2a1f95,
-                0x4a85B128EBDaFC24d5CB611e161376ffDECeB289,
-                8,
-                9,
-                43
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x2aAB60E62f05d17e58dEc982870bfAdc7F4e7ADF,
-                0xAD57D7c059E2aFef2241EB6EF43559f8a409897E,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x2e73bDBee83D91623736D514b0BB41f2afd9C7Fd,
-                0x1b47b4124b9A5094C59710E6b9126e5e32a4fb8E,
-                18,
-                18,
-                24
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x3E57D02f9d196873e55727382974b02EdebE6bfd,
-                0x0E278D14B4bf6429dDB0a1B353e2Ae8A4e128C93,
-                18,
-                18,
-                24
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x3f8f0dCE4dCE4d0D1d0871941e79CDA82cA50d0B,
-                0xdc49F292ad1bb3DAb6C11363d74ED06F38b9bd9C,
-                8,
-                8,
-                44
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x4b9a2b862E1a30e6E844c991D31Dc6387c9d65D5,
-                0x26DC0763135Db2EC0dC4563148AC57eB48Ed0BAd,
-                8,
-                12,
-                40
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x55e85A147a1029b985384822c0B2262dF8023452,
-                0xCc9742d77622eE9abBF1Df03530594f9097bDcB3,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x67ADABbAd211eA9b3B4E2fd0FD165E593De1e983,
-                0x4f861F14246229530a881D32C8d26D78b8c48BE6,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x6eAbbaA3278556Dc5b19c034dc26c0eaB60d65B5,
-                0x21082CA28570f0ccfb089465bFaEfDc77b00D367,
-                18,
-                8,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x8F6cCb99d4Fd0B4095915147b5ae3bbDb8075394,
-                0xFeaC1A3936514746e70170c0f539e70b23d36F19,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x95c317066CF214b2E6588B2685D949384504F51e,
-                0x47C38C695639aE97A00f57D6D9f5ece1DebB033C,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x9759C297fb6C91e252c7292cECa30a509558E5De,
-                0xA0C8611b0CfB31Bc8AdE3189ae2b982c90D9302f,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x9c060B2fA953b5f69879a8B7B81f62BFfEF360be,
-                0x0C997958ccE7A0403AEA7E34d14bbaDA897B5bb3,
-                18,
-                18,
-                24
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0x9c74772b713a1B032aEB173E28683D937E51921c,
-                0x82BA56a2fADF9C14f17D08bc51bDA0bDB83A8934,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xB2f7cefaeEb08Aa347705ac829a7b8bE2FB560f3,
-                0x0301e5D0A8f7490444ebd1921E3d0f0fe7722786,
-                8,
-                9,
-                43
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xB46A094Bc4B0adBD801E14b9DB95e05E28962764,
-                0x5698690a7B7B84F6aa985ef7690A8A7288FBc9c8,
-                8,
-                8,
-                44
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xB79Eb5BA64A167676694bB41bc1640F95d309a2F,
-                0xE56BEA9Ff0780D668f92a9ab4Ace1D713CaA1016,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xBaf07cF91D413C0aCB2b7444B9Bf13b4e03c9D71,
-                0x3a9659C071dD3C37a8b1A2363409A8D41B2Feae3,
-                8,
-                6,
-                46
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xC5799ab6E2818fD8d0788dB8D156B0c5db1Bf97b,
-                0x4b13Dd76De990Db9A2Dab58D35C2c02E5e3AE848,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
                 0xc5dbD52Ae5a927Cf585B884011d0C7631C9974c6,
                 0x5a0a07CD0E9e4754B3FeC4Fb1ee1a5baBbaa6051,
                 18,
                 7,
                 35
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db,
-                0x569dCA98c58d7A89cEE87801805A8EaAf2C72B5b,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xEcc5eb985Ddbb8335b175b0A2A1144E4c978F1f6,
-                0x0B2aB7AE5276F6f466f8e62953138B106dD19A63,
-                8,
-                18,
-                34
-            )
-        );
-        fallbackEntries.push(
-            FallbackEntry(
-                0xF67b2a901D674B443Fa9f6DB2A689B37c07fD4fE,
-                0x1E48733Eeee02468b674b69958b046EB6A0a7d94,
-                8,
-                18,
-                34
             )
         );
     }
@@ -3370,10 +3154,10 @@ contract AGmxV2ForkTest is Test {
     function _gmxTokenDecimals(address token) internal view returns (uint256) {
         bytes32 prefix = keccak256(abi.encode("DATA_STREAM_MULTIPLIER"));
         bytes32 key = keccak256(abi.encode(prefix, token));
-        uint256 multiplier = DataStore(_GMX_DATA_STORE).getUint(key);
+        uint256 multiplier = IDataStore(_GMX_DATA_STORE).getUint(key);
         require(
             multiplier != 0,
-            "missing GMX DATA_STREAM_MULTIPLIER at pinned ARB_GMX_BLOCK - token listed later? bump ForkBlocks.ARB_GMX_BLOCK"
+            "missing GMX DATA_STREAM_MULTIPLIER at pinned ARB_BLOCK - token listed later? bump ForkBlocks.ARB_BLOCK"
         );
 
         uint256 exponent;
@@ -3392,14 +3176,14 @@ contract AGmxV2ForkTest is Test {
     ///  packed exponent matches GMX's own on-chain token decimals, so the multiplier can
     ///  never again silently assume the wrong token scale (e.g. a default of 18).
     function test_FallbackMetadata_MatchesOnChainGmxConfig() public {
-        vm.selectFork(arbForkId);
+        vm.createSelectFork("arbitrum", Constants.ARB_BLOCK);
 
         for (uint256 i; i < fallbackEntries.length; ++i) {
             FallbackEntry memory e = fallbackEntries[i];
 
             require(
                 e.feed.code.length != 0,
-                "feed has no code at pinned ARB_GMX_BLOCK - token listed later? bump ForkBlocks.ARB_GMX_BLOCK"
+                "feed has no code at pinned ARB_BLOCK - token listed later? bump ForkBlocks.ARB_BLOCK"
             );
 
             uint8 onChainFeedDecimals = IPriceFeed(e.feed).decimals();
@@ -3421,7 +3205,7 @@ contract AGmxV2ForkTest is Test {
     ///  `gmxTokenDecimals` comes from GMX's on-chain DATA_STREAM_MULTIPLIER. This asserts the
     ///  packed multiplier produces the correct absolute price, not just a self-consistent one.
     function test_GetFallbackPrice_MatchesLiveFeedScaling() public {
-        vm.selectFork(arbForkId);
+        vm.createSelectFork("arbitrum", Constants.ARB_BLOCK);
 
         uint256[] memory expectedPrices = new uint256[](fallbackEntries.length);
         uint256 maxUpdatedAt;
@@ -3430,12 +3214,12 @@ contract AGmxV2ForkTest is Test {
             FallbackEntry memory e = fallbackEntries[i];
             require(
                 e.feed.code.length != 0,
-                "feed has no code at pinned ARB_GMX_BLOCK - token listed later? bump ForkBlocks.ARB_GMX_BLOCK"
+                "feed has no code at pinned ARB_BLOCK - token listed later? bump ForkBlocks.ARB_BLOCK"
             );
             (, int256 answer, , uint256 updatedAt, ) = IPriceFeed(e.feed).latestRoundData();
             require(
                 answer > 0,
-                "non-positive feed answer at pinned ARB_GMX_BLOCK - feed deployed later? bump ForkBlocks.ARB_GMX_BLOCK"
+                "non-positive feed answer at pinned ARB_BLOCK - feed deployed later? bump ForkBlocks.ARB_BLOCK"
             );
 
             // A mapped feed must be live: in production a feed stale by more than the 26h

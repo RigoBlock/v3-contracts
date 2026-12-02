@@ -101,10 +101,10 @@ contract GmxLibTest is Test {
     address internal constant LONG_TOKEN = address(0x5000);
     address internal constant SHORT_TOKEN = address(0x6000);
 
-    // LIT / USD fallback (tokenDecimals = 18, feedDecimals = 8, multiplier = 1e34).
-    address internal constant LIT_TOKEN = Constants.ARB_LIT_TOKEN;
-    address internal constant LIT_FEED = Constants.ARB_LIT_FALLBACK_FEED;
-    uint256 internal constant LIT_MULTIPLIER = 10000000000000000000000000000000000;
+    // SPY / USD fallback (tokenDecimals = 18, feedDecimals = 8, multiplier = 1e34).
+    address internal constant SPY_TOKEN = Constants.ARB_SPY_TOKEN;
+    address internal constant SPY_FEED = Constants.ARB_SPY_FALLBACK_FEED;
+    uint256 internal constant SPY_MULTIPLIER = 10000000000000000000000000000000000;
 
     // =========================================================================
     // computeExecutionFee
@@ -1625,22 +1625,22 @@ contract GmxLibTest is Test {
     // Fallback price feeds for GMX Data Stream index tokens
     // =========================================================================
 
-    function test_SafeGetGmxPrice_Fallback_LIT() public {
+    function test_SafeGetGmxPrice_Fallback_SPY() public {
         uint256 answer = 0.5e8; // $0.50, 8 decimals
-        uint256 expected = (answer * LIT_MULTIPLIER) / FLOAT_PRECISION;
+        uint256 expected = (answer * SPY_MULTIPLIER) / FLOAT_PRECISION;
 
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(answer), uint256(0), block.timestamp, uint80(1))
         );
 
-        Price.Props memory price = gmxHarness.safeGetGmxPrice(LIT_TOKEN);
+        Price.Props memory price = gmxHarness.safeGetGmxPrice(SPY_TOKEN);
         assertEq(price.min, expected);
         assertEq(price.max, expected);
     }
@@ -1650,16 +1650,16 @@ contract GmxLibTest is Test {
 
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 27 hours, uint80(1))
         );
 
-        Price.Props memory price = gmxHarness.safeGetGmxPrice(LIT_TOKEN);
+        Price.Props memory price = gmxHarness.safeGetGmxPrice(SPY_TOKEN);
         assertEq(price.min, 0);
         assertEq(price.max, 0);
     }
@@ -1667,16 +1667,16 @@ contract GmxLibTest is Test {
     function test_SafeGetGmxPrice_Fallback_InvalidAnswer() public {
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0), uint256(0), block.timestamp, uint80(1))
         );
 
-        Price.Props memory price = gmxHarness.safeGetGmxPrice(LIT_TOKEN);
+        Price.Props memory price = gmxHarness.safeGetGmxPrice(SPY_TOKEN);
         assertEq(price.min, 0);
         assertEq(price.max, 0);
     }
@@ -1711,7 +1711,7 @@ contract GmxLibTest is Test {
     }
 
     function test_IsIndexTokenPriced_Provider() public {
-        address token = LIT_TOKEN;
+        address token = SPY_TOKEN;
         vm.mockCall(
             GMX_CHAINLINK_PRICE_FEED,
             abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, token, ""),
@@ -1724,14 +1724,14 @@ contract GmxLibTest is Test {
     }
 
     function test_IsIndexTokenPriced_Fallback() public {
-        address token = LIT_TOKEN;
+        address token = SPY_TOKEN;
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
             abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, token, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp, uint80(1))
         );
@@ -1741,14 +1741,14 @@ contract GmxLibTest is Test {
 
     /// @notice A fallback feed that returns a non-positive price is treated as unpriced.
     function test_IsIndexTokenPriced_Fallback_InvalidPrice_ReturnsFalse() public {
-        address token = LIT_TOKEN;
+        address token = SPY_TOKEN;
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
             abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, token, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0), uint256(0), block.timestamp, uint80(1))
         );
@@ -1777,16 +1777,16 @@ contract GmxLibTest is Test {
         vm.warp(1_700_000_000);
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 27 hours, uint80(1))
         );
 
-        assertFalse(gmxHarness.isIndexTokenPriced(LIT_TOKEN));
+        assertFalse(gmxHarness.isIndexTokenPriced(SPY_TOKEN));
     }
 
     /// @notice SPY regression: a feed updated just past its 24h heartbeat (+25s jitter)
@@ -1795,16 +1795,16 @@ contract GmxLibTest is Test {
         vm.warp(1_700_000_000);
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 24 hours - 25 seconds, uint80(1))
         );
 
-        assertTrue(gmxHarness.isIndexTokenPriced(LIT_TOKEN));
+        assertTrue(gmxHarness.isIndexTokenPriced(SPY_TOKEN));
     }
 
     /// @notice Zero long/short token price on an executed position with positive PnL:

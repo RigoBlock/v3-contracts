@@ -1,11 +1,12 @@
-const { ethers } = require("ethers");
+import fs from "fs";
+import { ethers } from "ethers";
 
 const RPC = "https://arb1.arbitrum.io/rpc";
 const DATA_STORE = "0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8";
-const READER = "0x470fbC46bcC0f16532691Df360A07d8Bf5ee0789";
-const PROVIDER = "0x38B8dB61b724b51e42A88Cb8eC564CD685a0f53B";
+const READER = "0xAda708aFf0f1D784D28cd8Ff4d6D977fF9599e5D";
+const PROVIDER = "0x90218fbb064b1475E4382b041Cc7ccF08AF718B0";
 
-const provider = new ethers.providers.JsonRpcProvider(RPC);
+const provider = new ethers.JsonRpcProvider(RPC);
 
 const dataStoreAbi = [
   "function getAddressCount(bytes32 setKey) external view returns (uint256)",
@@ -19,22 +20,25 @@ const readerAbi = [
 ];
 
 const priceProviderAbi = [
-  "function getOraclePrice(address token, bytes memory data) external view returns (tuple(address token, uint256 min, uint256 max, uint256 timestamp, uint256 blockNumber))",
+  "function getOraclePrice(address token, bytes memory data) external view returns (tuple(address token, uint256 min, uint256 max, uint256 rawMin, uint256 rawMax, uint256 timestamp, address provider))",
 ];
 
-const MARKET_LIST_KEY = ethers.utils.keccak256(
-  ethers.utils.defaultAbiCoder.encode(["string"], ["MARKET_LIST"]),
+const MARKET_LIST_KEY = ethers.keccak256(
+  ethers.AbiCoder.defaultAbiCoder().encode(["string"], ["MARKET_LIST"]),
 );
-const PRICE_FEED_KEY = ethers.utils.keccak256(
-  ethers.utils.defaultAbiCoder.encode(["string"], ["PRICE_FEED"]),
+const PRICE_FEED_KEY = ethers.keccak256(
+  ethers.AbiCoder.defaultAbiCoder().encode(["string"], ["PRICE_FEED"]),
 );
-const PRICE_FEED_MULTIPLIER_KEY = ethers.utils.keccak256(
-  ethers.utils.defaultAbiCoder.encode(["string"], ["PRICE_FEED_MULTIPLIER"]),
+const PRICE_FEED_MULTIPLIER_KEY = ethers.keccak256(
+  ethers.AbiCoder.defaultAbiCoder().encode(
+    ["string"],
+    ["PRICE_FEED_MULTIPLIER"],
+  ),
 );
 
 function priceFeedKey(token) {
-  return ethers.utils.keccak256(
-    ethers.utils.defaultAbiCoder.encode(
+  return ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
       ["bytes32", "address"],
       [PRICE_FEED_KEY, token],
     ),
@@ -42,8 +46,8 @@ function priceFeedKey(token) {
 }
 
 function priceFeedMultiplierKey(token) {
-  return ethers.utils.keccak256(
-    ethers.utils.defaultAbiCoder.encode(
+  return ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
       ["bytes32", "address"],
       [PRICE_FEED_MULTIPLIER_KEY, token],
     ),
@@ -73,6 +77,7 @@ async function main() {
     try {
       const mkt = await reader.getMarket(DATA_STORE, market);
       const indexToken = mkt.indexToken;
+      if (indexToken === ethers.ZeroAddress) continue;
       if (seenIndexTokens.has(indexToken.toLowerCase())) continue;
       seenIndexTokens.add(indexToken.toLowerCase());
 
@@ -120,7 +125,7 @@ async function main() {
   console.log(`\nTotal unique index tokens: ${results.length}`);
   console.log(`Missing: ${missing.length}`);
 
-  require("fs").writeFileSync(
+  fs.writeFileSync(
     "scripts/gmx/gmx_missing_feeds.json",
     JSON.stringify(
       {

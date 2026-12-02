@@ -1,5 +1,5 @@
-const fs = require("fs");
-const { ethers } = require("ethers");
+import fs from "fs";
+import { ethers } from "ethers";
 
 const OUTPUT = "scripts/gmx/gmx_fallback_feeds.json";
 
@@ -8,32 +8,36 @@ const missing = JSON.parse(
 ).missing;
 const missingSet = new Set(missing.map((a) => a.toLowerCase()));
 
-// Usage: node scripts/gmx/find_fallback_feeds.js <markets-config-file> <feeds-json-file>
-// markets-config-file: local copy of GMX markets config (e.g., lib/gmx-synthetics/config/markets.ts)
+// Usage: node scripts/gmx/find_fallback_feeds.js <feeds-json-file>
 // feeds-json-file: local Chainlink feeds list (e.g., scripts/gmx/feeds-arbitrum-mainnet.json)
-const marketsFile = process.argv[2] || "lib/gmx-synthetics/config/markets.ts";
-const feedsFile = process.argv[3] || "scripts/gmx/feeds-arbitrum-mainnet.json";
+const feedsFile = process.argv[2] || "scripts/gmx/feeds-arbitrum-mainnet.json";
+const provider = new ethers.JsonRpcProvider("https://arb1.arbitrum.io/rpc");
 
-const marketsText = fs.readFileSync(marketsFile, "utf8");
-
-// Extract Arbitrum market entries: comment + object
-const arbitrumBlock = marketsText
-  .split("[ARBITRUM]")[1]
-  .split("[ARBITRUM_SEPOLIA]")[0];
-
-const marketRegex =
-  /\/\/\s*([^\n]+?)\s*\n\s*"(0x[a-fA-F0-9]{40})":\s*\{\s*marketTokenAddress:\s*"(0x[a-fA-F0-9]{40})",\s*indexTokenAddress:\s*"(0x[a-fA-F0-9]{40})",/g;
-let match;
+const tokensText = fs.readFileSync(
+  "lib/gmx-synthetics/config/tokens.ts",
+  "utf8",
+);
+const arbitrumBlock = tokensText.split("arbitrum:")[1].split("avax:")[0];
+const tokenRegex = /([A-Z][A-Z0-9._]*):\s*\{([\s\S]*?)\n\s*\},?/g;
 const indexToSymbol = {};
-while ((match = marketRegex.exec(arbitrumBlock)) !== null) {
-  const comment = match[1].trim();
-  const market = match[2];
-  const indexToken = match[4];
-  // Extract base symbol from comment, e.g. "BTC/USD [WBTC.e-USDC]" -> "BTC"
-  const symbolMatch = comment.match(/^([A-Za-z0-9._]+)\/USD/);
-  const symbol = symbolMatch ? symbolMatch[1] : null;
-  if (symbol && missingSet.has(indexToken.toLowerCase())) {
-    indexToSymbol[indexToken.toLowerCase()] = { symbol, market, comment };
+for (const match of arbitrumBlock.matchAll(tokenRegex)) {
+  const [symbol, body] = [match[1], match[2]];
+  const configuredAddress = body.match(/address:\s*"(0x[a-fA-F0-9]{40})"/)?.[1];
+  const syntheticHash = ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
+      ["uint256", "string"],
+      [42161, symbol],
+    ),
+  );
+  const indexToken =
+    configuredAddress ?? ethers.getAddress(`0x${syntheticHash.slice(-40)}`);
+  if (indexToken === ethers.ZeroAddress) continue;
+  if (missingSet.has(indexToken.toLowerCase())) {
+    indexToSymbol[indexToken.toLowerCase()] = {
+      symbol,
+      market: "",
+      comment: symbol,
+    };
   }
 }
 
@@ -43,9 +47,8 @@ console.log(
 
 const feeds = JSON.parse(fs.readFileSync(feedsFile, "utf8"));
 
-// Merge with any previously-discovered or manually-added entries so we never
-// accidentally drop a mapping when GMX temporarily reports a price or the
-// discovery run is partial.
+// Preserve previously-discovered or manually-added entries only while GMX still
+// cannot price them. Entries whose provider now has a price are deliberately pruned.
 let existing = [];
 if (fs.existsSync(OUTPUT)) {
   existing = JSON.parse(fs.readFileSync(OUTPUT, "utf8"));
@@ -54,6 +57,11 @@ if (fs.existsSync(OUTPUT)) {
 const merged = {};
 for (const e of existing) {
   const key = e.indexToken.toLowerCase();
+  if (key === ethers.ZeroAddress || !missingSet.has(key)) continue;
+  if ((await provider.getCode(e.feedAddress)) === "0x") {
+    console.log(`DROP ${e.symbol}: feed proxy has no Arbitrum code`);
+    continue;
+  }
   merged[key] = e;
 }
 
@@ -71,9 +79,15 @@ for (const [indexToken, info] of Object.entries(indexToSymbol)) {
   );
 
   if (feed) {
+    if ((await provider.getCode(feed.proxyAddress)) === "0x") {
+      console.log(
+        `No deployed Arbitrum feed for ${symbol}: ${feed.proxyAddress}`,
+      );
+      continue;
+    }
     const key = indexToken.toLowerCase();
     const discovered = {
-      indexToken: ethers.utils.getAddress(indexToken),
+      indexToken: ethers.getAddress(indexToken),
       symbol,
       market: info.market,
       feedAddress: feed.proxyAddress,
