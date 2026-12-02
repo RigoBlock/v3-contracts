@@ -134,10 +134,12 @@ contract DeltaHook is IHooks {
 
 contract ReentrantHook is DeltaHook {
     address private immutable pool;
+    bool private immutable callExecute;
     bool public reentrancyBlocked;
 
-    constructor(address pool_) {
+    constructor(address pool_, bool callExecute_) {
         pool = pool_;
+        callExecute = callExecute_;
     }
 
     function afterAddLiquidity(
@@ -148,10 +150,16 @@ contract ReentrantHook is DeltaHook {
         BalanceDelta,
         bytes calldata
     ) external override returns (bytes4, BalanceDelta) {
-        try IAUniswapRouter(pool).modifyLiquidities(abi.encode("", new bytes[](0)), block.timestamp) {} catch (
-            bytes memory reason
-        ) {
-            reentrancyBlocked = bytes4(reason) == ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
+        if (callExecute) {
+            try IAUniswapRouter(pool).execute("", new bytes[](0)) {} catch (bytes memory reason) {
+                reentrancyBlocked = bytes4(reason) == ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
+            }
+        } else {
+            try IAUniswapRouter(pool).modifyLiquidities(abi.encode("", new bytes[](0)), block.timestamp) {} catch (
+                bytes memory reason
+            ) {
+                reentrancyBlocked = bytes4(reason) == ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
+            }
         }
         return (IHooks.afterAddLiquidity.selector, BalanceDelta.wrap(0));
     }
@@ -493,7 +501,7 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
     /// @notice A hook attempting to reenter modifyLiquidities is rejected by the shared transient
     ///         guard. The hook catches the revert so the outer mint can complete normally.
     function test_ModifyLiquidities_ReentrantHookCall_Blocked() public {
-        address hook = _mineReentrantHook();
+        address hook = _mineReentrantHook(false);
         vm.prank(poolOwner);
         ISmartPoolOwnerActions(pool).setOwner(hook);
         poolOwner = hook;
@@ -518,6 +526,37 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         IAUniswapRouter(pool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
 
         assertTrue(ReentrantHook(hook).reentrancyBlocked(), "reentrant call must hit the guard");
+        assertEq(IEApps(pool).getUniV4TokenIds().length, 1, "outer mint must complete");
+    }
+
+    /// @notice A hook attempting to reenter the distinct execute entry point hits the same
+    ///         transient guard, proving cross-function reentrancy protection.
+    function test_Execute_ReentrantHookCall_Blocked() public {
+        address hook = _mineReentrantHook(true);
+        vm.prank(poolOwner);
+        ISmartPoolOwnerActions(pool).setOwner(hook);
+        poolOwner = hook;
+        PoolKey memory hookPoolKey = PoolKey({
+            currency0: Currency.wrap(WETH),
+            currency1: Currency.wrap(USDC),
+            fee: 0,
+            tickSpacing: 60,
+            hooks: IHooks(hook)
+        });
+        IPositionManager(POSM).initializePool(hookPoolKey, SQRT_PRICE_WETH_USDC);
+
+        bytes memory unlockData = _encodeMintAndSettlePair(
+            hookPoolKey,
+            TICK_LOWER,
+            TICK_UPPER,
+            1e13,
+            type(uint128).max,
+            pool
+        );
+        vm.prank(poolOwner);
+        IAUniswapRouter(pool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
+
+        assertTrue(ReentrantHook(hook).reentrancyBlocked(), "reentrant execute must hit the guard");
         assertEq(IEApps(pool).getUniV4TokenIds().length, 1, "outer mint must complete");
     }
 
@@ -1176,13 +1215,15 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         hook = address(new DeltaHook{salt: bytes32(salt)}());
     }
 
-    function _mineReentrantHook() private returns (address hook) {
+    function _mineReentrantHook(bool callExecute) private returns (address hook) {
         uint160 requiredFlags = Hooks.AFTER_ADD_LIQUIDITY_FLAG;
         uint160 excludedFlags = Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG |
             Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG |
             Hooks.AFTER_ADD_LIQUIDITY_RETURNS_DELTA_FLAG |
             Hooks.AFTER_REMOVE_LIQUIDITY_RETURNS_DELTA_FLAG;
-        bytes32 initCodeHash = keccak256(abi.encodePacked(type(ReentrantHook).creationCode, abi.encode(pool)));
+        bytes32 initCodeHash = keccak256(
+            abi.encodePacked(type(ReentrantHook).creationCode, abi.encode(pool, callExecute))
+        );
         uint256 salt;
         while (true) {
             hook = vm.computeCreate2Address(bytes32(salt), initCodeHash, address(this));
@@ -1192,7 +1233,7 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
             }
             salt++;
         }
-        hook = address(new ReentrantHook{salt: bytes32(salt)}(pool));
+        hook = address(new ReentrantHook{salt: bytes32(salt)}(pool, callExecute));
     }
 
     function _encodeCloseCurrency(address currency) private pure returns (bytes memory) {

@@ -125,12 +125,17 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
   Regular block bumps also clear dead mappings: the freshness assertion fails
   at the new block for any feed that has gone stale (market delisted /
   Chainlink paused), prompting removal of the dead entry.
+- **Provider feed removal.** `test_RemovedFallbackTokens_AreProviderPriced` in
+  `test/extensions/GmxLitPoolFork.t.sol` checks that every token pruned from the
+  fallback registry still has a non-zero GMX provider price at the pinned block.
+  Re-run it whenever the fork pin is bumped: a failure identifies a pruned token
+  whose GMX feed has since disappeared and whose fallback entry must be restored.
+  This detects removals during fork-pin maintenance, not continuously between bumps.
 - The function lives in `contracts/protocol/types/GmxFallback.sol`
   and is imported by both `GmxLib` (NAV calculations) and `GmxAdapterLib`
   (adapter order validation), so the fallback data is shared without forcing
   adapter-only helpers into the NAV code path.
-- When the list grows, the generate script re-balances the buckets automatically.
-  Adding many new tokens may eventually require moving the registry to an
+- Adding many new tokens may eventually require moving the registry to an
   external module; the current design is intended to fit the release set.
 - **Missing means unreadable by Rigoblock, not unpriced by GMX.** GMX primarily executes many
   markets with signed Chainlink Data Stream reports. Discovery only checks GMX's on-chain
