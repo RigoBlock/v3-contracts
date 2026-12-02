@@ -244,6 +244,20 @@ reduction-adjusted buckets keep the GMX claim-time math. The positive NAV amount
 and premature claims cannot remove the storage key. GMX does not decrement the account's raw rebate
 key on claims, so a partial-factor claim can leave `claimed < amount` with nothing left to claim;
 such fully claimed keys are removed.
+
+**Late-reduction risk.** GMX's config keeper can set a reduction factor at any time, including during
+the delay. The remaining raw value is therefore an optimistic valuation while the factor and
+reduction remain zero. If a reduction arrives, the next NAV computation immediately replaces the raw amount with the
+current factor/reduction-adjusted amount. No arbitrary haircut is applied: it would substitute a
+different valuation error, while returning to zero would restore the original mint/dilution window.
+Operators should monitor GMX's factor and reduction configuration events for tracked rebates.
+
+**Time-divisor changes.** If GMX increases `CLAIMABLE_COLLATERAL_TIME_DIVISOR` after a key is
+recorded, the recomputed maturity can move into the future. The saturated `timeDiff = 0` branch then
+keeps the remaining raw value in NAV beyond the original vesting schedule while the immediately
+claimable amount remains zero. This is the same external-configuration timing risk as a late
+reduction, extended over a potentially longer window; operators should monitor divisor changes too.
+
 A separate one-wei native-ETH entry is appended whenever an open position or pending order
 contributes balances. This covers keeper-created liquidation/ADL unwraps and unused execution-fee
 refunds, both of which can arrive as native ETH regardless of the collateral or PnL token. Funding

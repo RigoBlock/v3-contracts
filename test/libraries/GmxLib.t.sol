@@ -18,6 +18,7 @@ import {ChainlinkPriceFeedProvider} from "gmx-synthetics/oracle/ChainlinkPriceFe
 import {DataStore} from "gmx-synthetics/data/DataStore.sol";
 import {IPriceFeed} from "gmx-synthetics/oracle/IPriceFeed.sol";
 import {GmxAdapterLib} from "../../contracts/protocol/libraries/GmxAdapterLib.sol";
+import {GmxClaimableHelpers} from "../../contracts/protocol/types/GmxClaimableHelpers.sol";
 import {GmxCallbackLib} from "../../contracts/protocol/libraries/GmxCallbackLib.sol";
 import {GmxLib} from "../../contracts/protocol/libraries/GmxLib.sol";
 import {AppTokenBalance} from "../../contracts/protocol/types/ExternalApp.sol";
@@ -1295,8 +1296,8 @@ contract GmxLibTest is Test {
         assertEq(balances[1].amount, int256(collateralAmount));
     }
 
-    /// @notice Ordinary unvested collateral contributes its remaining raw value to NAV.
-    function test_GetGmxPositionBalances_UnvestedCollateral_ValuesRemainingAmount() public {
+    /// @notice Ordinary unvested collateral contributes its remaining raw value until GMX applies a reduction.
+    function test_GetGmxPositionBalances_UnvestedCollateral_ValuesRemainingAmountUntilReduction() public {
         uint256 timeKey = 123;
         bytes32 amountKey = keccak256(
             abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_AMOUNT_KEY, MARKET, COL_TOKEN, timeKey, address(this))
@@ -1344,6 +1345,24 @@ contract GmxLibTest is Test {
         assertEq(balances.length, 1);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, 750, "NAV must include the unclaimed rebate during vesting");
+
+        bytes32 reductionKey = keccak256(
+            abi.encode(
+                GmxCallbackLib.CLAIMABLE_COLLATERAL_REDUCTION_FACTOR_KEY,
+                MARKET,
+                COL_TOKEN,
+                timeKey,
+                address(this)
+            )
+        );
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, reductionKey),
+            abi.encode(uint256(1e30))
+        );
+
+        balances = GmxLib.getGmxPositionBalances(address(this));
+        assertEq(balances.length, 0, "a late reduction must immediately replace the optimistic NAV amount");
     }
 
     /// @notice Open-position funding fees (from PositionInfo) and post-update claimable funding
@@ -1529,8 +1548,8 @@ contract GmxLibTest is Test {
     }
 
     /// @notice If GMX increases CLAIMABLE_COLLATERAL_TIME_DIVISOR after the timeKey
-    ///  is recorded, the raw subtraction can underflow. The library must saturate at
-    ///  zero and return an unvested (zero-factor) amount instead of reverting.
+    ///  is recorded, the raw subtraction can underflow. The library must keep the bucket
+    ///  unvested without reverting: zero claimable now, with its raw value retained in NAV.
     function test_ClaimableCollateralAmount_DivisorIncrease_DoesNotUnderflow() public {
         address market = MARKET;
         address token = COL_TOKEN;
@@ -1558,8 +1577,14 @@ contract GmxLibTest is Test {
             abi.encode(uint256(1))
         );
 
-        // Must not revert; with factor == 0 the claimable amount is 0 (unvested).
-        assertEq(GmxAdapterLib.claimableCollateralAmount(amountKey, address(this)), 0);
+        GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers.getClaimableCollateralAmount(
+            amountKey,
+            cb.claimableCollateralInfo[amountKey],
+            address(this)
+        );
+        assertEq(status.amount, 0, "the postponed bucket must not be claimable now");
+        assertEq(status.navAmount, amount, "the postponed bucket must retain its raw NAV value");
+        assertTrue(status.hasPending);
     }
 
     /// @notice Callback-recorded funding fees on the short token are also returned.

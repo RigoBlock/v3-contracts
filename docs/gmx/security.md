@@ -249,6 +249,8 @@ Returning stale Chainlink prices is intentionally accepted rather than zeroing P
 
 The `EGmxCallback` extension automatically tracks price-impact rebate collateral and accrued funding fees on fully-closed markets, so both value classes are reflected in NAV as soon as the relevant GMX execution events occur. The pool owner still calls `claimCollateral` / `claimFundingFees` to recover the assets, but NAV accounting no longer depends on those manual claims.
 
+**Unvested rebate valuation and late reductions.** Ordinary zero-factor, zero-reduction rebates contribute their remaining raw value during the vesting delay. This is intentionally optimistic: GMX's config keeper can apply a reduction at any time, including during the delay, and a burn before such a reduction can realize value that subsequently disappears. The next NAV computation after a configuration change uses the current factor/reduction-adjusted amount. A fixed haircut would be arbitrary, while zeroing unvested rebates would restore the original understatement and mint/dilution window. Operators should monitor GMX's factor and reduction configuration events.
+
 **Reader/oracle failures** are handled with graceful fallbacks (`try/catch` on Reader calls; zero-price guard in `_computeGmxNetCollateral`; collateral-only balances if `getAccountPositionInfoList` reverts). Collateral-only is an approximation, not a claim that the index token is worthless. Mint, burn, purge, and NAV updates remain available: there is no GMX-specific NAV lock or pool-level DoS when a feed fails. Changed v2.2.1 ABI types are imported from the pinned `2026-10-23-deployments` submodule.
 
 ---
@@ -305,6 +307,7 @@ The following findings were raised by an audit-agent review of `GmxLib.sol`.
 - **Description:** `GmxClaimableHelpers.getClaimableCollateralAmount` computes `block.timestamp - info.timeKey * CLAIMABLE_COLLATERAL_TIME_DIVISOR`. If GMX governance increases the divisor after a `timeKey` is recorded, the product can exceed `block.timestamp` and cause a panic underflow, reverting NAV queries.
 - **Status:** Fixed.
 - **Fix:** The subtraction is now saturated at zero (`block.timestamp > maturityTime ? ... : 0`), so an increased divisor is treated as "not yet vested" instead of reverting. The full claimable-collateral math still mirrors GMX's own `claimCollateral` logic for the vested case.
+- **Residual risk:** an increased divisor also postpones maturity, so the ordinary unvested branch can retain the remaining raw rebate in NAV beyond its original schedule. The immediately claimable amount remains zero during that postponement. This is an external-configuration timing risk; operators should monitor divisor changes alongside factor and reduction updates.
 
 ### 5. Collateral-only fallback approximates NAV during oracle/reader failures
 
