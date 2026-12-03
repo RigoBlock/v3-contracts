@@ -10,6 +10,7 @@ import {IStructs} from "../../contracts/staking/interfaces/IStructs.sol";
 import {IStaking} from "../../contracts/staking/interfaces/IStaking.sol";
 
 import {Test} from "forge-std/Test.sol";
+import {IGovernor} from "@openzeppelin-gov/governance/IGovernor.sol";
 import {ICoreBridge} from "wormhole-solidity-sdk/src/interfaces/ICoreBridge.sol";
 
 import {ReentrancyGuardTransient} from "../../contracts/protocol/libraries/ReentrancyGuardTransient.sol";
@@ -646,6 +647,17 @@ contract GovernanceEpochOrderingTest is Test {
         actions[0] = ProposedAction({target: address(counter), data: abi.encodeCall(Counter.increment, ()), value: 0});
     }
 
+    function _expectUnexpectedProposalState(uint256 proposalId, IGovernor.ProposalState current) internal {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IGovernor.GovernorUnexpectedProposalState.selector,
+                proposalId,
+                current,
+                bytes32(uint256(2))
+            )
+        );
+    }
+
     function test_VotingPower_FirstVoteRoll_RejectsExitedVoter() public {
         vm.prank(voter);
         uint256 proposalId = governance.propose(_action(), "first vote epoch mismatch");
@@ -740,7 +752,7 @@ contract GovernanceEpochOrderingTest is Test {
 
         vm.warp(start);
         vm.prank(voter);
-        vm.expectRevert();
+        _expectUnexpectedProposalState(proposalId, IGovernor.ProposalState.Pending);
         governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
         assertEq(governance.proposalVotingPower(proposalId), 0);
         assertEq(staking.epochEnd(), start);
@@ -772,7 +784,7 @@ contract GovernanceEpochOrderingTest is Test {
         vm.warp(proposal.endBlockOrTime + 2);
         assertEq(uint256(governance.getProposalState(proposalId)), uint256(ProposalStatus.Defeated));
         vm.prank(whale);
-        vm.expectRevert();
+        _expectUnexpectedProposalState(proposalId, IGovernor.ProposalState.Defeated);
         governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.Against));
         assertEq(staking.epochEnd(), proposal.endBlockOrTime + 2);
         assertEq(governance.proposalVotingPower(proposalId), 1_000_000e18);
@@ -785,7 +797,7 @@ contract GovernanceEpochOrderingTest is Test {
 
         vm.warp(proposal.endBlockOrTime + 2);
         vm.prank(voter);
-        vm.expectRevert();
+        _expectUnexpectedProposalState(proposalId, IGovernor.ProposalState.Defeated);
         governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
 
         assertEq(governance.getProposalById(proposalId).proposal.votesFor, 0);
