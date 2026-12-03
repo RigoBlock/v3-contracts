@@ -16,16 +16,16 @@ The implementation talks to the strategy exclusively through hooks and read meth
 both validation and data: the governance does not ask the strategy for values it can pass back
 later — the hook returns them at the moment they are fixed.
 
-| Hook / method      | When                          | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `validateParams`   | proxy initialization          | Validates the factory parameters (name, time type, thresholds on the sender). Called directly after an interface-conformance probe, so the strategy's own errors surface at the initializer level (the legacy proxy constructor masks them into a panic; see the initializer tests).                                                                                                                                                                                                                                                                                                                                                                  |
-| `beforePropose`    | inside `propose`, once        | Validates and optionally modifies the actions (Wormhole payload guard) **and returns the proposal's fixed voting window**. May roll the staking clock, so it is not a view.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `beforeVote`       | inside every `castVote`       | Called before every vote with the proposal's current extra data; returns the total voting power the strategy recognizes at vote time and must never revert the vote. The governance stores the return as the proposal's snapshot — the qualified-majority denominator for the proposal's whole life — **once, on the first vote only**; once a snapshot exists the return is ignored, and implementations return the stored value unchanged and skip any expensive work. Not a view: the sender rolls the staking clock best-effort pre-snapshot so the snapshot and all votes share one epoch — post-snapshot votes perform no staking calls at all. |
-| `beforeExecute`    | inside `execute`, once        | Returns the actions as they should be executed (the sender attaches the Wormhole message fee).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `getProposalState` | every state read              | Full state machine. Receives the stored proposal (with its `executed` flag — executed is terminal and reported first), proposer, snapshotted quorum and snapshotted voting power, and the governance's `timeType`.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `getVotingPower`   | proposer gate and vote weight | Current voting power of an account.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `votingPeriod`     | informational                 | Period duration in the governance's time unit; the enforceable window is the one `beforePropose` returned.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `wormhole`         | cross-chain receive path      | The Wormhole core address. The local Wormhole chain id is not strategy state: it is read from the core contract's `chainId()` at the point of use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Hook / method      | When                          | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `validateParams`   | proxy initialization          | Validates the factory parameters (name, time type, thresholds on the sender). Called directly after an interface-conformance probe, so the strategy's own errors surface at the initializer level (the legacy proxy constructor masks them into a panic; see the initializer tests).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `beforePropose`    | inside `propose`, once        | Runs **before the proposer's voting-power read**; validates and optionally modifies the actions (Wormhole payload guard) **and returns the proposal's fixed voting window**. May roll the staking clock, so it is not a view.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `beforeVote`       | inside every `castVote`       | Called before every vote with the proposal's current extra data and **before the voter's weight is read**; returns the total voting power the strategy recognizes at vote time and must never revert the vote. `MixinVoting._castVote` invokes this hook before delegating to OpenZeppelin, so OpenZeppelin's only weight read happens afterward. The governance stores the return as the proposal's snapshot — the qualified-majority denominator for the proposal's whole life — **once, on the first vote only**; once a snapshot exists the return is ignored, and implementations return the stored value unchanged and skip any expensive work. Not a view: the sender rolls the staking clock best-effort pre-snapshot, keeping the first vote and snapshot in one epoch — post-snapshot votes perform no staking calls at all. |
+| `beforeExecute`    | inside `execute`, once        | Returns the actions as they should be executed (the sender attaches the Wormhole message fee).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `getProposalState` | every state read              | Full state machine. Receives the stored proposal (with its `executed` flag — executed is terminal and reported first), proposer, snapshotted quorum and snapshotted voting power, and the governance's `timeType`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `getVotingPower`   | proposer gate and vote weight | Current voting power of an account.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `votingPeriod`     | informational                 | Period duration in the governance's time unit; the enforceable window is the one `beforePropose` returned.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `wormhole`         | cross-chain receive path      | The Wormhole core address. The local Wormhole chain id is not strategy state: it is read from the core contract's `chainId()` at the point of use.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Earlier interface generations had the governance pull these values with separate calls —
 `votingTimestamps(timeType)`, `totalVotingPower()` and the `assertValidProposalThreshold` /
@@ -35,6 +35,88 @@ pointers — not a rolling view re-evaluated per call — and threshold updates 
 execution time: `MixinUpgrade.updateThresholds` calls `validateParams` on the post-update
 parameters against the live GRG supply, so supply drift between proposal and execution is
 caught where the values are written.
+
+## OpenZeppelin Governor integration contract
+
+The governance uses OpenZeppelin Governor for the public vote entry points, EIP-712 voting,
+proposal-state validation, events and tally hooks. Its internal call order is part of the
+integration contract and must be checked whenever the governance or the pinned OZ dependency
+changes. Rigoblock's `beforePropose` and `beforeVote` methods are **strategy hooks**, not OZ hooks:
+OZ never calls them spontaneously.
+
+Every OZ vote path (`castVote`, reason/params variants and both signature variants) funnels through
+the five-argument virtual `Governor._castVote`. The pinned implementation performs these operations
+in order:
+
+1. validate that the proposal is `Active`;
+2. read the individual voter's weight with `_getVotes` (Rigoblock returns live strategy voting
+   power, ignoring OZ's historical timepoint);
+3. call `_countVote` with that already-computed weight;
+4. emit the OZ event and run the tally hook.
+
+`_getVotes` is `view`, so it cannot roll the staking epoch. Rigoblock therefore overrides the single
+`_castVote` junction rather than duplicating every public vote entry point. The required order is:
+
+```text
+MixinVoting._castVote (nonReentrant)
+  → validate Active
+  → strategy.beforeVote(extraData)
+      → best-effort endEpoch if stale
+      → return post-roll GLOBAL delegated total
+  → if no snapshot exists, store that total in governance proposal storage
+  → super._castVote
+      → OZ validates Active again
+      → OZ reads the individual voting power once
+      → MixinVoting._countVote records the vote
+```
+
+The following are invariants, not optional implementation details:
+
+- **The strategy hook must not move back into `_countVote`.** That would place the epoch roll after
+  OZ's individual-power read and can mix pre-roll weight with a post-roll denominator.
+- **The first-vote snapshot is stored by governance, not by the strategy.** The strategy hook rolls
+  and returns the post-roll total; governance immediately persists it before calling OZ. The hook
+  receives extra data but no proposal id, and proposal state must survive `upgradeStrategy`, so the
+  strategy must not own this per-proposal snapshot. The roll, return, storage write, weight read and
+  tally are atomic: any later revert rolls back the entire transaction, including the epoch roll and
+  snapshot write.
+- **`votingPower` and `totalVotingPower` are different quantities.** `votingPower` in `_countVote`
+  is the individual voter's weight returned by OZ. `totalVotingPower` is the global delegated total
+  returned by `beforeVote`. `extraData.votingPower` is the stored global snapshot. The individual
+  value must never be replaced with the global one.
+- **`_countVote` only tallies.** It performs no staking call, epoch roll or global snapshot. Its
+  `nonReentrant` modifier moved to the outer `_castVote` because the strategy hook now executes
+  before it. Every OZ vote path passes through that guarded junction. Keeping both modifiers would
+  revert every vote because nested `nonReentrant` calls are explicitly unsupported.
+- **The Active pre-validation is intentionally duplicated.** `super._castVote` already validates;
+  the outer validation prevents inactive/unknown proposals from reaching the strategy hook and
+  preserves OZ's direct-call error behavior. Removing it while continuing to call `super` changes
+  error precedence and can call an unset strategy. Copying OZ's body merely to eliminate the second
+  validation would duplicate more upstream logic and is not desired.
+- **The snapshot is post-roll by construction.** `RigoblockGovernanceStrategy.beforeVote` performs
+  the best-effort roll before its global balance read. Governance writes exactly that returned value
+  before OZ reads the voter. A refused roll is swallowed and both reads remain in the frozen epoch.
+
+Proposal creation has a separate but analogous contract:
+
+```text
+validate action array
+→ strategy.beforePropose(actions) (best-effort roll and fixed voting window)
+→ read proposer voting power once
+→ store proposal and proposal-time quorum
+```
+
+The qualified-majority denominator is deliberately **not** snapshotted at proposal creation. The
+current design anchors voting to the next epoch boundary, so a proposal-time total would belong to
+the previous epoch while votes would belong to the next one. Individual voting power likewise
+remains live per vote by design; it cannot be fixed for all future voters at proposal creation.
+Changing either rule requires changing the voting-window and electorate specification, not merely
+moving storage writes. Only quorum is snapshotted at proposal creation.
+
+When modifying this integration, review the pinned OZ source order and run all vote-entry,
+signature, direct-call, reentrancy, epoch-order and receiver-strategy tests. An OZ upgrade must not
+be treated as ABI-only: changes to `_castVote`, `_getVotes`, `_countVote`, validation or event order
+require a fresh integration review.
 
 ## Time type contract
 
@@ -124,19 +206,23 @@ so execution is only possible in a later unit. Everything that depends on the st
   period is `min(epochDuration - 1, 7 days)`: the one-second margin
   keeps the window strictly inside the epoch it starts in, whenever the epoch cannot roll.
 - **Mid-window rolls**: the staking clock is permissionless, so a finished epoch can be rolled by
-  anyone at any time — including inside a voting window. The roll is harmless: the first vote
-  re-rolls best-effort before the snapshot is stored, so the snapshot and every vote land in the
-  same epoch. Proof: the window starts when the epoch becomes rollable (`start` is the epoch's
-  earliest end and votes require `time > start`), so at first-vote time `F` either nobody rolled
-  yet — the first vote's own roll succeeds and snapshot and votes share the new epoch — or
-  someone already rolled, in which case the first vote's roll is a no-op or harmlessly reverts
-  and the snapshot is the post-roll epoch either way. No roll can land after the first vote and
-  still precede another vote: a roll at `t` creates a boundary at `t + epochDuration`, and
-  `t > start` with period `<= epochDuration - 1` puts that boundary past `end`. Same-block
-  orderings are consistent either way (roll-then-vote and vote-with-internal-roll both snapshot
-  the freshest epoch). Governance votes never roll post-snapshot (the hook returns early once
-  `votingPower != 0`), so any post-snapshot clock movement requires a direct `endEpoch` on the
-  staking proxy. The genuine residual is the stuck-at-first-vote case below.
+  anyone at any time — including inside a voting window. The roll is harmless:
+  `MixinVoting._castVote` runs `beforeVote` and stores the first-vote snapshot before calling
+  `Governor._castVote`; OpenZeppelin then performs its single `_getVotes` read and `_countVote`
+  records that fresh weight. The hook therefore runs before the balance read even though OZ reads
+  weight before `_countVote`. A vote reverts `GovNoVotes` if the fresh value is zero, so the
+  snapshot and every counted vote land in the same epoch. Proof: the window starts when the epoch
+  becomes rollable (`start` is the epoch's earliest end and votes require `time > start`), so at
+  first-vote time either nobody rolled yet — the first vote's own roll succeeds and both the
+  weight and snapshot come from the new epoch — or someone already rolled, in which case the
+  first vote's roll is a no-op or harmlessly reverts and both reads are post-roll anyway. No roll
+  can land after the first vote and still precede another vote: a roll at `t` creates a boundary
+  at `t + epochDuration`, and `t > start` with period `<= epochDuration - 1` puts that boundary
+  past `end`. Same-block orderings are therefore consistent: roll-then-vote and
+  vote-with-internal-roll both read weight after the freshest roll. Governance votes never roll
+  post-snapshot (the hook returns early once `votingPower != 0`), so any post-snapshot clock
+  movement requires a direct `endEpoch` on the staking proxy. The genuine residual is the
+  stuck-at-first-vote case below.
 - **Voting window**: returned by `beforePropose` and stored in the proposal — fixed pointers,
   not a rolling view. `votingPeriod()` (`min(7 days, epoch duration - 1)`) is informational.
 - **Thresholds**: proposal threshold between 1% and 2% of GRG total supply (hard floor 20,000 GRG
@@ -182,9 +268,10 @@ snapshot.
 The mismatch is bounded:
 
 - votes are account-scoped (`receipt.hasVoted` per proposal and voter, voting power read live per
-  account), so the same stake can appear twice in `votesFor` only via a delegation move across
-  the single mid-window roll (A votes pre-roll, A's delegation moves to B at the roll, B votes
-  post-roll) — it cannot appear three times;
+  account), so pre-roll A and post-roll B can both vote against the frozen snapshot after the
+  single mid-window roll. The unit stub demonstrates the accounting bound by moving one balance
+  A→B, but production staking cannot transfer delegated ownership that way: an equivalent mainnet
+  scenario requires independently funded positions. Each account still votes only once;
 - the effect touches only the `_qualifiedConsensus` (`Qualified`) path: the post-window
   `Succeeded` path uses quorum + `votesFor > 2 * votesAgainst` with no denominator, and
   qualifying still requires `3 * votesFor > 2 * snapshot`, so post-roll newcomers need
@@ -200,7 +287,14 @@ Covered by `test_StuckEpoch_BalancesFrozen_FlowConsistent`,
 `test_StuckEpoch_SecondVote_DoesNotMoveSnapshot`,
 `test_StuckEpoch_QualifiedAgainstFrozenSnapshot`,
 `test_VotingPower_FirstVoteRolls_UnrolledEpoch_SnapshotInNewEpoch`,
-`test_VotingPower_PreFirstVoteRoll_Absorbed_SnapshotInPostRollEpoch` and
+`test_VotingPower_PreFirstVoteRoll_Absorbed_SnapshotInPostRollEpoch`,
+`test_VotingPower_FirstVoteRoll_RejectsExitedVoter`,
+`test_VotingPower_FirstVoteRoll_NewDelegateCountsPostRollWeight`,
+`test_VotingPower_StaleEpochAtPropose_RejectsExitedProposer`,
+`test_VotingPower_StaleEpochAtPropose_NewProposerCountsPostRollWeight`,
+`test_EpochBoundary_ProposeAtEpochEnd_Rolls_VoteOnlyAfterStart`,
+`test_EpochBoundary_LastVoteAtEndAllowed_LaterVoteRejectedWithoutRoll`,
+`test_EpochBoundary_StaleUnrolledAfterWindowEnd_RejectsFirstVoteWithoutSnapshot` and
 `test_VotingPower_StuckAtFirstVote_UnsticksMidWindow_SameStakeCountedTwice` (the mid-window roll
 is a direct `endEpoch` on the staking proxy: governance votes no longer roll post-snapshot).
 Hook semantics per vote with zero post-snapshot staking calls are covered by
@@ -286,7 +380,7 @@ including the local one — is read from the Wormhole core contract's `chainId()
     `GovRecoveryAddressZero`); recoveryAddress must be non-zero, and governanceProxy must be
     non-zero (`GovRecoveryInvalidProxy`, covering the zero address). A `code.length` or
     address-equality probe is impossible here: on a receiver chain the strategy is deployed
-    *before* the proxy, since the factory's initializer requires a live strategy — a runtime
+    _before_ the proxy, since the factory's initializer requires a live strategy — a runtime
     existence check would make the receiver flow unbootstrappable (the original
     `code.length` check did exactly that). The strategy is therefore generic across
     governance deployments: `governanceProxy` is a plain immutable input, and a different
@@ -294,7 +388,7 @@ including the local one — is read from the Wormhole core contract's `chainId()
     instance with no source change. Correctness of the configured address is enforced at
     deployment time, not on-chain: `src/deploy/deploy_governance.ts` re-derives the proxy
     address from the deterministic inputs (`create2(factory, keccak256(abi.encode(creator,
-    name)), proxyInitCode)`) and reverts unless the recorded `governanceProxy` in
+name)), proxyInitCode)`) and reverts unless the recorded `governanceProxy` in
     `src/utils/constants.ts` matches the derivation — adding a receiver chain never requires
     a code or script change. The script additionally verifies the deployed strategy bytecode
     contains the address, and

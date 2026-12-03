@@ -293,5 +293,75 @@ describe("Governance Flash Attack", async () => {
         "Approval",
       );
     });
+
+    it("should reject a first voter whose stake exits in the vote-triggered epoch roll", async () => {
+      const {
+        governanceInstance,
+        grgToken,
+        grgTransferProxyAddress,
+        poolAddress,
+        poolId,
+        staking,
+        user2,
+        user3,
+      } = await setupTests();
+      await stakeProposalThreshold({
+        amount: parseEther("100000"),
+        grgToken,
+        grgTransferProxyAddress,
+        staking,
+        poolAddress,
+        poolId,
+      });
+
+      const voterStake = parseEther("410000");
+      const otherStake = parseEther("490000");
+      await grgToken.transfer(user2.address, voterStake);
+      await grgToken.transfer(user3.address, otherStake);
+      for (const [signer, amount] of [
+        [user2, voterStake],
+        [user3, otherStake],
+      ] as const) {
+        await connect(grgToken, signer).approve(
+          grgTransferProxyAddress,
+          amount,
+        );
+        await connect(staking, signer).stake(amount);
+        await connect(staking, signer).moveStake(
+          new StakeInfo(StakeStatus.Undelegated, poolId),
+          new StakeInfo(StakeStatus.Delegated, poolId),
+          amount,
+        );
+      }
+      await timeTravel({ days: 14, mine: true });
+      await staking.endEpoch();
+
+      const data = grgToken.interface.encodeFunctionData(
+        "approve(address,uint256)",
+        [user3.address, 1n],
+      );
+      const action = new ProposedAction(await grgToken.getAddress(), data, 0n);
+      await connect(governanceInstance, user2).propose([action], description);
+      await connect(staking, user2).moveStake(
+        new StakeInfo(StakeStatus.Delegated, poolId),
+        new StakeInfo(StakeStatus.Undelegated, poolId),
+        voterStake,
+      );
+      await timeTravel({ days: 14, seconds: 2, mine: true });
+
+      await expect(
+        connect(governanceInstance, user2).castVote(1, VoteType.For),
+      ).to.be.revertedWithCustomError(governanceInstance, "GovNoVotes");
+      expect(
+        (await governanceInstance.getProposalById(1)).proposal.votesFor,
+      ).to.eq(0n);
+
+      await staking.endEpoch();
+      expect(await governanceInstance.getVotingPower(user2.address)).to.eq(0n);
+      await connect(governanceInstance, user3).castVote(1, VoteType.Against);
+      expect(
+        (await governanceInstance.getProposalById(1)).proposal.votesAgainst,
+      ).to.eq(otherStake);
+    });
   });
 });

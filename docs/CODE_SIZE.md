@@ -102,7 +102,7 @@ deployed instance of its own.
 | --------------------------- | -----------: | -------: | ---------: |
 | Staking                     |        22820 |     1756 |     92.85% |
 | GrgVault                    |         4392 |    20184 |     17.87% |
-| RigoblockGovernance         |        22791 |     1785 |     92.74% |
+| RigoblockGovernance         |        22820 |     1756 |     92.85% |
 | RigoblockGovernanceStrategy |         6511 |    18065 |     26.49% |
 | WormholeReceiverStrategy    |         3152 |    21424 |     12.83% |
 
