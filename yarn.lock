@@ -670,12 +670,22 @@
     named-logs "^0.4.1"
     viem "^2.55.13"
 
-"@rocketh/deploy@0.22.5":
-  version "0.22.5"
-  resolved "https://registry.yarnpkg.com/@rocketh/deploy/-/deploy-0.22.5.tgz#2b383f8abf94ed17d1ee392c0713eec075324c2f"
-  integrity sha512-cSs7kAKrfJ/ycmF3GNmyrvpk4rK82Laiq+IfcA/cYp/89BISvJA7w15CdaxU59nF1sttE6NEy345z+VN6V2vag==
+"@rocketh/core@0.30.0":
+  version "0.30.0"
+  resolved "https://registry.yarnpkg.com/@rocketh/core/-/core-0.30.0.tgz#cf1cdcb67cfd9b138a869d5cc3c2fb5f305c528b"
+  integrity sha512-TKpWRWjdpR2KL3HDk/Q5cBNv2Mvw3QVfa48GsnpUNiHyB9d6/4P4N1HwrDnV47gAVBc5qhLct6OYqmT/tS/iBw==
   dependencies:
-    "@rocketh/core" "0.26.1"
+    abitype "^1.3.0"
+    eip-1193 "^0.7.1"
+    named-logs "^0.4.1"
+    viem "^2.55.13"
+
+"@rocketh/deploy@0.22.9":
+  version "0.22.9"
+  resolved "https://registry.yarnpkg.com/@rocketh/deploy/-/deploy-0.22.9.tgz#226b895f25f0e65964b786a74c41da48c3f0ce76"
+  integrity sha512-j54tZm7G1MeN/pWy0oLVwqpafaL1BdsNoUDdQAt+sBFOC5F8Qti3kuj9AJl/eF82CViWLWM/TZXiBBl1zgQh1g==
+  dependencies:
+    "@rocketh/core" "0.30.0"
     abitype "^1.3.0"
     eip-1193 "^0.7.1"
     named-logs "^0.4.1"
