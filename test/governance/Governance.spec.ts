@@ -4,7 +4,7 @@ import { encodeBytes32String } from "ethers";
 import { connect, getFixedGasSigners } from "../shared/helper";
 import { createFixture } from "../utils/fixtures";
 import { signEip712Message } from "../utils/eip712sig";
-import { ProposedAction, VoteType } from "../utils/utils";
+import { ProposedAction } from "../utils/utils";
 
 describe("Governance Implementation", async () => {
   const setupTests = createFixture(["governance-tests"], async ({ get }) => {

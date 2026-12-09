@@ -461,6 +461,10 @@ donations bypass NAV-impact validation.
   bricking edge cases for small pools.
 - The practical exposure is bounded to pools whose users mint without slippage protection;
   pool operators and the official UI are expected to apply it.
+- The same disposition covers the "burn to 1 share, then the victim receives 0 shares" variant.
+  A zero-share mint is possible only when the caller supplies `amountOutMin = 0`; it is not an
+  independent missing zero-mint guard. `amountOutMin` is the slippage protection that prevents
+  this loss, and clients must set it from a current NAV quote instead of blindly using zero.
 
 ### K2. Permissionless `createStakingPool` Assigns the Caller as Staking Pal
 
@@ -485,6 +489,46 @@ Because `setStakingPalAddress` rejects `address(0)`, a hijacked pal can never be
   future staking upgrade but is not considered urgent: the financial impact is bounded and
   self-recoverable, and the staking module is outside the bug-bounty reward scope
   (`contracts/protocol` and `contracts/governance`).
+
+### K3. Native payouts use a 2,300-gas stipend
+
+**Claim**: a smart-wallet holder can be unable to burn a native-base pool because
+`SafeTransferLib.safeTransferNative` forwards only 2,300 gas.
+
+**Status**: accepted behavior, not a fund-loss vulnerability. The stipend is deliberate
+reentrancy hardening. A failed burn reverts atomically, so the holder keeps their shares and NAV
+is unchanged. Native receipt is a payout, **not a callback interface**: wallet integrations must
+not execute required logic in `receive()`. Smart-account clients should simulate the burn and
+compare their native balance before and after execution, handling an unsuccessful transfer at the
+application/wallet layer. `burnForToken` is not guaranteed to provide an escape in a pure-native
+pool.
+
+**Future fork note (no current fix):** Ethereum's Glamsterdam schedule (EIP-8037/EIP-8038)
+explicitly identifies fixed gas stipends such as Solidity's 2,300-gas `transfer`/`send` as a
+breakage risk. Before that L1 upgrade we must review this call site and test a migration on the
+new schedule; increasing or removing the stipend now would change the intended reentrancy and
+wallet-integration model for no current need. See the Ethereum Foundation's
+[repricing impact guidance](https://blog.ethereum.org/2026/08/24/glamsterdam-repricing-testing).
+
+### K4. Oracle manipulation, stale observations, and thin oracle liquidity
+
+**Claim**: an attacker can move a BackGeoOracle/Uniswap V4 TWAP and mint or burn at a mispriced
+NAV. **Status**: out of scope under the bug-bounty terms, not a Rigoblock adapter defect.
+Oracle manipulation is explicitly excluded. Backrunning, observation cardinality, and oracle-pool
+liquidity are operational design parameters, not proof that the pool's mint/burn formulas are
+broken. Recency guards, NAV circuit breakers, and minimum-liquidity rules would be new protocol
+specifications, not fixes for a demonstrated implementation error. Feed mappings or multipliers
+that are wrong relative to the authoritative on-chain integration configuration remain a separate,
+in-scope concern.
+
+### K5. Non-positive NAV sentinel is not the donation-inflation case
+
+The `unitaryValue = 1` sentinel is an insolvency handler, not a first-mint or donation bug. It can
+over-issue shares during a sentinel window and allow recovery value to be captured, but the
+precondition is a pool with non-positive NAV and no current deployed pool exposure. The complete
+assessment is in [Across Known Issues W23](./across/KNOWN_ISSUES.md#w23--sentinel-unitary-value-during-non-positive-nav-accepted-limitation-informational):
+accepted limitation, Informational, no bounty. Any future guard would be a specification change;
+do not merge this with K1's slippage-unprotected donation scenario.
 
 **Author**: GitHub Copilot (Claude Sonnet 4.5)
 **Date**: September 29, 2026

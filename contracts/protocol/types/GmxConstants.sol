@@ -9,12 +9,11 @@ import {ExchangeRouter} from "gmx-synthetics/router/ExchangeRouter.sol";
 uint256 constant ARBITRUM_CHAIN_ID = 42161;
 address constant WRAPPED_NATIVE = 0x82aF49447D8a07e3bd95BD0d56f35241523fBab1;
 
-// The contract addresses below MUST match the pinned lib/gmx-synthetics submodule commit:
-// the ABI decoder imports its types from that submodule, so bumping one without the
-// other reintroduces decode drift (see docs/gmx/security.md finding 5).
-ExchangeRouter constant GMX_ROUTER = ExchangeRouter(0x7dE39FF2e232A2203196788d37e234cF8F1b83f1);
+// GMX v2.2.1 router and Reader. The pinned 2026-10-23-deployments submodule supplies the matching
+// addresses, ABI types, and contract interfaces.
+ExchangeRouter constant GMX_ROUTER = ExchangeRouter(0x6776c2b52179BC737193DE3bc75262681006AA27);
 
-address constant _GMX_READER = 0xfA26cBb46e2614609406de08CA1Dc7f70a684184;
+address constant _GMX_READER = 0xAda708aFf0f1D784D28cd8Ff4d6D977fF9599e5D;
 address constant _GMX_DATA_STORE = 0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8;
 address constant _GMX_ROLE_STORE = 0x3c3d99FD298f679DBC2CEcd132b4eC4d0F5e6e72;
 address constant _GMX_REFERRAL_STORAGE = 0xe6fab3F0c7199b0d34d7FbE83394fc0e0D06e99d;

@@ -32,7 +32,7 @@ export interface TimeTravelOpts {
 }
 
 export async function timeTravel(opts: TimeTravelOpts) {
-  let { fromBlock = "latest" } = opts;
+  const { fromBlock = "latest" } = opts;
   let seconds = opts.seconds ?? 0;
   if (opts.minutes) {
     seconds += opts.minutes * 60;
@@ -109,7 +109,7 @@ export enum TimeType {
 export class ProposedAction {
   constructor(
     public target: any,
-    public data: String,
+    public data: string,
     public value: bigint,
   ) {}
 }

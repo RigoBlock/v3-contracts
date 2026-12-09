@@ -1,5 +1,5 @@
-const fs = require("fs");
-const { ethers } = require("ethers");
+import fs from "fs";
+import { ethers } from "ethers";
 
 const INPUT = "scripts/gmx/gmx_fallback_feeds.json";
 const OUTPUT = "scripts/gmx/gmx_fallback_feeds_with_multipliers.json";
@@ -10,13 +10,16 @@ const OUTPUT = "scripts/gmx/gmx_fallback_feeds_with_multipliers.json";
 // from the vendored config previously fell back to a wrong hardcoded default.
 const GMX_DATA_STORE = "0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8";
 
-const DATA_STREAM_MULTIPLIER_PREFIX = ethers.utils.keccak256(
-  ethers.utils.defaultAbiCoder.encode(["string"], ["DATA_STREAM_MULTIPLIER"]),
+const DATA_STREAM_MULTIPLIER_PREFIX = ethers.keccak256(
+  ethers.AbiCoder.defaultAbiCoder().encode(
+    ["string"],
+    ["DATA_STREAM_MULTIPLIER"],
+  ),
 );
 
 function dataStreamMultiplierKey(token) {
-  return ethers.utils.keccak256(
-    ethers.utils.defaultAbiCoder.encode(
+  return ethers.keccak256(
+    ethers.AbiCoder.defaultAbiCoder().encode(
       ["bytes32", "address"],
       [DATA_STREAM_MULTIPLIER_PREFIX, token],
     ),
@@ -26,7 +29,7 @@ function dataStreamMultiplierKey(token) {
 /// @dev Inverts `multiplier = 10^(42 - tokenDecimals)`, reverting on any
 ///  non-conforming value so a bad entry never silently produces a multiplier.
 function tokenDecimalsFromMultiplier(symbol, multiplier) {
-  if (multiplier.isZero()) {
+  if (multiplier === 0n) {
     throw new Error(`${symbol}: no DATA_STREAM_MULTIPLIER on GMX DataStore`);
   }
   const str = multiplier.toString();
@@ -45,9 +48,7 @@ function tokenDecimalsFromMultiplier(symbol, multiplier) {
   return tokenDecimals;
 }
 
-const provider = new ethers.providers.JsonRpcProvider(
-  "https://arb1.arbitrum.io/rpc",
-);
+const provider = new ethers.JsonRpcProvider("https://arb1.arbitrum.io/rpc");
 
 const dataStoreAbi = ["function getUint(bytes32 key) view returns (uint256)"];
 const feedAbi = ["function decimals() view returns (uint8)"];
@@ -72,17 +73,16 @@ async function main() {
   const results = [];
   const errors = [];
   for (const entry of fallback) {
-    const token = ethers.utils.getAddress(entry.indexToken);
+    const token = ethers.getAddress(entry.indexToken);
     try {
       const feed = new ethers.Contract(entry.feedAddress, feedAbi, provider);
-      const [feedDecimals, multiplier] = await Promise.all([
+      const [feedDecimalsRaw, multiplier] = await Promise.all([
         feed.decimals(),
         dataStore.getUint(dataStreamMultiplierKey(token)),
       ]);
+      const feedDecimals = Number(feedDecimalsRaw);
       const tokenDec = tokenDecimalsFromMultiplier(entry.symbol, multiplier);
-      const computed = ethers.BigNumber.from(10).pow(
-        60 - feedDecimals - tokenDec,
-      );
+      const computed = 10n ** BigInt(60 - feedDecimals - tokenDec);
 
       const previous = existingByToken[token.toLowerCase()];
       if (previous && previous.multiplier !== computed.toString()) {

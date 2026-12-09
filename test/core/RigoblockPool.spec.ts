@@ -349,7 +349,7 @@ describe("Proxy", async () => {
     it("should read from storage with previously burnt supply", async () => {
       const { pool, user1 } = await setupTests();
       const { ethers } = await network.getOrCreate();
-      let etherAmount = parseEther("0.1");
+      const etherAmount = parseEther("0.1");
       const poolAddress = await pool.getAddress();
       // we forward some ether to the pool, so we can test edge case where nav would be affected
       await user1.sendTransaction({ to: poolAddress, value: etherAmount * 4n });
@@ -529,7 +529,7 @@ describe("Proxy", async () => {
       await timeTravel({ seconds: 2592000, mine: true });
       const transactionFee = 50n;
       await pool.setTransactionFee(transactionFee);
-      let userPoolBalance = await pool.balanceOf(user3.address);
+      const userPoolBalance = await pool.balanceOf(user3.address);
       // pool operator must set fee recipient as the target wallet, but this is not possible unless the target wallet has given permission to the pool operator
       await expect(
         pool.changeFeeCollector(user3.address),
@@ -673,7 +673,7 @@ describe("Proxy", async () => {
       const { pool, user1 } = await setupTests();
       const { ethers } = await network.getOrCreate();
       const poolAddress = await pool.getAddress();
-      let etherAmount = parseEther("0.1");
+      const etherAmount = parseEther("0.1");
       await pool.mint(user1.address, etherAmount, 0, { value: etherAmount });
       let ethBalance = await ethers.provider.getBalance(poolAddress);
       const { spread } = await pool.getPoolParams();

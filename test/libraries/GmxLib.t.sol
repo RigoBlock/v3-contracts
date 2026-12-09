@@ -10,14 +10,15 @@ import {Market} from "gmx-synthetics/market/Market.sol";
 import {Position} from "gmx-synthetics/position/Position.sol";
 import {Order} from "gmx-synthetics/order/Order.sol";
 import {Reader} from "gmx-synthetics/reader/Reader.sol";
-import {ReaderUtils} from "gmx-synthetics/reader/ReaderUtils.sol";
 import {ReaderPositionUtils} from "gmx-synthetics/reader/ReaderPositionUtils.sol";
+import {ReaderUtils} from "gmx-synthetics/reader/ReaderUtils.sol";
 import {MarketUtils} from "gmx-synthetics/market/MarketUtils.sol";
 import {OracleUtils} from "gmx-synthetics/oracle/OracleUtils.sol";
 import {ChainlinkPriceFeedProvider} from "gmx-synthetics/oracle/ChainlinkPriceFeedProvider.sol";
 import {DataStore} from "gmx-synthetics/data/DataStore.sol";
 import {IPriceFeed} from "gmx-synthetics/oracle/IPriceFeed.sol";
 import {GmxAdapterLib} from "../../contracts/protocol/libraries/GmxAdapterLib.sol";
+import {GmxClaimableHelpers} from "../../contracts/protocol/types/GmxClaimableHelpers.sol";
 import {GmxCallbackLib} from "../../contracts/protocol/libraries/GmxCallbackLib.sol";
 import {GmxLib} from "../../contracts/protocol/libraries/GmxLib.sol";
 import {AppTokenBalance} from "../../contracts/protocol/types/ExternalApp.sol";
@@ -36,6 +37,10 @@ contract GmxLibHarness {
 
     function getGmxPositionBalances(address account) external view returns (AppTokenBalance[] memory) {
         return GmxLib.getGmxPositionBalances(account);
+    }
+
+    function computeExecutionFee(bool isIncrease) external view returns (uint256) {
+        return GmxAdapterLib.computeExecutionFee(isIncrease);
     }
 
     function isMarketActive(address account, address market) external view returns (bool) {
@@ -91,15 +96,16 @@ contract GmxLibTest is Test {
     // Reused test addresses
     address internal constant POOL = address(0x1000);
     address internal constant MARKET = address(0x2000);
+    address internal constant MARKET2 = address(0x2001);
     address internal constant COL_TOKEN = address(0x3000);
     address internal constant INDEX_TOKEN = address(0x4000);
     address internal constant LONG_TOKEN = address(0x5000);
     address internal constant SHORT_TOKEN = address(0x6000);
 
-    // LIT / USD fallback (tokenDecimals = 18, feedDecimals = 8, multiplier = 1e34).
-    address internal constant LIT_TOKEN = Constants.ARB_LIT_TOKEN;
-    address internal constant LIT_FEED = Constants.ARB_LIT_FALLBACK_FEED;
-    uint256 internal constant LIT_MULTIPLIER = 10000000000000000000000000000000000;
+    // SPY / USD fallback (tokenDecimals = 18, feedDecimals = 8, multiplier = 1e34).
+    address internal constant SPY_TOKEN = Constants.ARB_SPY_TOKEN;
+    address internal constant SPY_FEED = Constants.ARB_SPY_FALLBACK_FEED;
+    uint256 internal constant SPY_MULTIPLIER = 10000000000000000000000000000000000;
 
     // =========================================================================
     // computeExecutionFee
@@ -134,13 +140,36 @@ contract GmxLibTest is Test {
         );
 
         vm.txGasPrice(1 gwei);
-        uint256 fee = GmxAdapterLib.computeExecutionFee(true, 0);
+        uint256 fee = GmxAdapterLib.computeExecutionFee(true);
 
         // baseGasLimit = 100_000 + 3×50_000 = 250_000
         // adjustedGasLimit = 250_000 + (2_000_000 × 1.1) = 250_000 + 2_200_000 = 2_450_000
         uint256 baseGasLimit = feeBase + 3 * feePerOracle;
         uint256 adjustedGasLimit = baseGasLimit + (orderGas * multiplierFactor) / FLOAT_PRECISION;
         assertEq(fee, adjustedGasLimit * 1 gwei);
+    }
+
+    function test_ComputeExecutionFee_ExceedsMax_Reverts() public {
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, KEY_INCREASE_ORDER_GAS),
+            abi.encode(1)
+        );
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector, KEY_FEE_BASE), abi.encode(0));
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, KEY_FEE_PER_ORACLE),
+            abi.encode(0)
+        );
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, KEY_FEE_MULTIPLIER),
+            abi.encode(1e30)
+        );
+        vm.txGasPrice(100_000_000 gwei);
+
+        vm.expectRevert(GmxAdapterLib.ExecutionFeeExceedsMax.selector);
+        gmxHarness.computeExecutionFee(true);
     }
 
     /// @notice Decrease order fee uses KEY_DECREASE_ORDER_GAS.
@@ -172,10 +201,10 @@ contract GmxLibTest is Test {
         );
 
         vm.txGasPrice(2 gwei);
-        uint256 fee = GmxAdapterLib.computeExecutionFee(false, 0);
+        uint256 fee = GmxAdapterLib.computeExecutionFee(false);
 
         uint256 baseGasLimit = feeBase + 3 * feePerOracle;
-        uint256 adjustedGasLimit = baseGasLimit + (orderGas * multiplierFactor) / FLOAT_PRECISION;
+        uint256 adjustedGasLimit = baseGasLimit + ((orderGas + 500_000) * multiplierFactor) / FLOAT_PRECISION;
         assertEq(fee, adjustedGasLimit * 2 gwei);
     }
 
@@ -253,24 +282,68 @@ contract GmxLibTest is Test {
     // getGmxPositionBalances — pending increase orders
     // =========================================================================
 
-    /// @notice MarketIncrease order with execution fee → 2 entries.
+    /// @notice Pending order fees retain native ETH for asynchronous native fee refunds.
     function test_GetGmxPositionBalances_OnePendingMarketIncreaseOrder() public {
         Position.Props[] memory emptyPos = new Position.Props[](0);
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 500e6;
         orders[0].order.numbers.executionFee = 0.001 ether;
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 3);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(500e6));
         assertEq(balances[1].token, WRAPPED_NATIVE);
         assertEq(balances[1].amount, int256(0.001 ether));
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
+    }
+
+    /// @notice A pending WETH-collateral order retains native ETH before execution.
+    function test_GetGmxPositionBalances_PendingWethOrder_AddsNativeSentinel() public {
+        Position.Props[] memory emptyPos = new Position.Props[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
+
+        ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
+        orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.initialCollateralToken = WRAPPED_NATIVE;
+        orders[0].order.numbers.initialCollateralDeltaAmount = 1 ether;
+        orders[0].order.numbers.executionFee = 0.001 ether;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 3);
+        assertEq(balances[0].token, WRAPPED_NATIVE);
+        assertEq(balances[1].token, WRAPPED_NATIVE);
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
+    }
+
+    /// @notice Native retention for a pending order does not require reading its market.
+    function test_GetGmxPositionBalances_PendingOrderMarketFailure_AddsNativeSentinel() public {
+        Position.Props[] memory emptyPos = new Position.Props[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
+
+        ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
+        orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
+        orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
+        orders[0].order.numbers.initialCollateralDeltaAmount = 500e6;
+        orders[0].order.numbers.executionFee = 0.001 ether;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCallRevert(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode("market error"));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 3);
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
     }
 
     /// @notice LimitIncrease collateral is counted; MarketDecrease collateral is NOT
@@ -281,24 +354,65 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](2);
         orders[0].order.numbers.orderType = Order.OrderType.LimitIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 200e6;
         orders[0].order.numbers.executionFee = 0; // no fee entry
 
         orders[1].order.numbers.orderType = Order.OrderType.MarketDecrease;
+        orders[1].order.addresses.market = MARKET;
         orders[1].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[1].order.numbers.initialCollateralDeltaAmount = 999e6; // must be skipped
         orders[1].order.numbers.executionFee = 0.002 ether;
 
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        // LimitIncrease collateral + MarketDecrease execution fee → 2 entries
-        assertEq(balances.length, 2);
+        // LimitIncrease collateral + MarketDecrease execution fee + native sentinel.
+        assertEq(balances.length, 3);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(200e6));
         assertEq(balances[1].token, WRAPPED_NATIVE);
         assertEq(balances[1].amount, int256(0.002 ether));
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
+    }
+
+    /// @notice Three orders across two markets share one native sentinel without market reads.
+    function test_GetGmxPositionBalances_PendingOrders_AddSingleNativeSentinel() public {
+        Position.Props[] memory emptyPos = new Position.Props[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountPositions.selector), abi.encode(emptyPos));
+
+        ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](3);
+        for (uint256 i; i < orders.length; ++i) {
+            orders[i].order.numbers.orderType = Order.OrderType.MarketIncrease;
+            orders[i].order.addresses.market = i == 2 ? MARKET2 : MARKET;
+            orders[i].order.addresses.initialCollateralToken = COL_TOKEN;
+            orders[i].order.numbers.initialCollateralDeltaAmount = (i + 1) * 100e6;
+            orders[i].order.numbers.executionFee = 0.001 ether;
+        }
+        orders[2].order.flags.isLong = true;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+
+        Market.Props memory firstMarket = _buildMarket();
+        Market.Props memory secondMarket = _buildMarket();
+        secondMarket.marketToken = MARKET2;
+        secondMarket.longToken = WRAPPED_NATIVE;
+        vm.mockCall(
+            GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, MARKET),
+            abi.encode(firstMarket)
+        );
+        vm.mockCall(
+            GMX_READER,
+            abi.encodeWithSelector(Reader.getMarket.selector, GMX_DATA_STORE, MARKET2),
+            abi.encode(secondMarket)
+        );
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 7, "three collateral entries, three fees, and one native sentinel");
+        assertEq(balances[6].token, address(0));
+        assertEq(balances[6].amount, 1);
     }
 
     /// @notice A pending decrease order contributes only its execution fee.
@@ -308,14 +422,16 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketDecrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 500e6; // must be ignored
         orders[0].order.numbers.executionFee = 0.003 ether;
 
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, WRAPPED_NATIVE);
         assertEq(balances[0].amount, int256(0.003 ether));
     }
@@ -328,14 +444,16 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 0; // size-only increase
         orders[0].order.numbers.executionFee = 0.001 ether;
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        // Must return 1 entry for the execution fee only (no collateral entry).
-        assertEq(balances.length, 1);
+        // Return the execution fee and native sentinel, but no collateral entry.
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, WRAPPED_NATIVE);
         assertEq(balances[0].amount, int256(0.001 ether));
     }
@@ -376,9 +494,57 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // net = 1000e6 + 100e30/1e24 + 0 - 10e6 = 1000e6 + 100e6 - 10e6 = 1090e6
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(1090e6));
+    }
+
+    /// @notice WETH-collateral positions retain the native sentinel for keeper-created unwraps.
+    function test_GetGmxPositionBalances_WethPosition_AddsNativeSentinel() public {
+        _mockOnePosition(WRAPPED_NATIVE, 1000e6, 100e30, int256(0), Price.Props({min: 1e24, max: 1e24}), 10e6, 0, 0);
+        ReaderUtils.OrderInfo[] memory emptyOrders = new ReaderUtils.OrderInfo[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 2);
+        assertEq(balances[0].token, WRAPPED_NATIVE);
+        assertEq(balances[1].token, address(0));
+        assertEq(balances[1].amount, 1);
+    }
+
+    /// @notice Non-WETH positions retain native ETH for future execution-fee refunds.
+    function test_GetGmxPositionBalances_NonWethPosition_AddsNativeSentinel() public {
+        _mockOnePosition(COL_TOKEN, 1000e6, 100e30, int256(0), Price.Props({min: 1e24, max: 1e24}), 10e6, 0, 0);
+        ReaderUtils.OrderInfo[] memory emptyOrders = new ReaderUtils.OrderInfo[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 2);
+        assertEq(balances[0].token, COL_TOKEN);
+        assertEq(balances[1].token, address(0));
+        assertEq(balances[1].amount, 1);
+    }
+
+    /// @notice WETH directional PnL can be paid separately from non-WETH collateral.
+    function test_GetGmxPositionBalances_NonWethCollateral_WethPnl_AddsNativeSentinel() public {
+        _mockOnePositionWithIndexPrice(true, 1000e6, 0, _defaultPrice());
+
+        Market.Props memory mktData = _buildMarket();
+        mktData.longToken = WRAPPED_NATIVE;
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(mktData));
+        vm.mockCall(
+            GMX_CHAINLINK_PRICE_FEED,
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, WRAPPED_NATIVE, ""),
+            abi.encode(_defaultPrice())
+        );
+        ReaderUtils.OrderInfo[] memory emptyOrders = new ReaderUtils.OrderInfo[](0);
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
+        assertEq(balances.length, 2);
+        assertEq(balances[0].token, COL_TOKEN);
+        assertEq(balances[1].token, address(0));
+        assertEq(balances[1].amount, 1);
     }
 
     /// @notice Negative PnL capped so net is still positive.
@@ -399,16 +565,16 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // net = 1000e6 - ceil(50e30/1e24) - 10e6 = 1000e6 - 50e6 - 10e6 = 940e6
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].amount, int256(940e6));
     }
 
-    /// @notice Net collateral ≤ 0 → floored → no entry for that position.
-    function test_GetGmxPositionBalances_OnePosition_NegativeNet_Floored() public {
+    /// @notice Negative net collateral is clamped to a dust sentinel so the app cannot be purged.
+    function test_GetGmxPositionBalances_OnePosition_NegativeNet_KeepsDustBalance() public {
         _mockOnePosition(
             COL_TOKEN,
             100e6,
-            -200e30, // -$200 loss > collateral → net negative → floored
+            -200e30, // -$200 loss > collateral → negative net liability
             int256(0),
             Price.Props({min: 1e24, max: 1e24}),
             50e6,
@@ -420,8 +586,8 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        // net = 100e6 - 200e6 - 50e6 = -150e6 → floored → no entry
-        assertEq(balances.length, 0);
+        assertEq(balances.length, 2);
+        assertEq(balances[0].amount, 1);
     }
 
     /// @notice Claimable funding fees appear as separate entries.
@@ -441,8 +607,8 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        // 3 entries: net collateral + long funding fee + short funding fee
-        assertEq(balances.length, 3);
+        // Net collateral + long funding fee + short funding fee + native sentinel.
+        assertEq(balances.length, 4);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(995e6)); // 1000e6 - 5e6
         assertEq(balances[1].token, LONG_TOKEN);
@@ -468,7 +634,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].amount, int256(1050e6));
     }
 
@@ -489,13 +655,12 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].amount, int256(970e6));
     }
 
-    /// @notice If the Reader returns a zero collateralTokenPrice, _computeGmxNetCollateral
-    ///   falls back to raw collateralAmount (no PnL/impact applied) to avoid division by zero.
-    function test_GetGmxPositionBalances_ZeroCollateralPrice_FallsBackToRawCollateral() public {
+    /// @notice A zero collateralTokenPrice uses the collateral-only approximation.
+    function test_GetGmxPositionBalances_ZeroCollateralPrice_UsesCollateralOnlyFallback() public {
         _mockOnePosition(
             COL_TOKEN,
             500e6,
@@ -510,9 +675,9 @@ contract GmxLibTest is Test {
         ReaderUtils.OrderInfo[] memory emptyOrders = new ReaderUtils.OrderInfo[](0);
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
-        // With the zero-price guard: result = raw collateralAmount, no PnL/impact added.
+        // The zero-price guard excludes PnL and retains collateral.
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].amount, int256(500e6));
     }
 
@@ -532,14 +697,14 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(collateralAmount));
     }
 
     /// @notice Zero index token price, healthy collateral, long position: the reader
     ///  fabricates a -100% basePnlUsd. The phantom loss must be excluded so the
-    ///  position is not undervalued — collateral-only.
+    ///  position is not undervalued — valued collateral-only.
     function test_GetGmxPositionBalances_ZeroIndexPrice_Long_FabricatedLoss_Excluded() public {
         uint256 collateralAmount = 1000e6;
         _mockOnePositionWithIndexPrice(
@@ -553,7 +718,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(collateralAmount));
     }
@@ -561,7 +726,7 @@ contract GmxLibTest is Test {
     /// @notice Zero max side of the collateralTokenPrice (min side healthy) fires the
     ///  `colPrice.max == 0` operand of the guard — the position is valued collateral-only,
     ///  with unrealized PnL and price impact excluded (they would divide by zero otherwise).
-    function test_GetGmxPositionBalances_ColPriceMaxZero_FallsBackToRawCollateral() public {
+    function test_GetGmxPositionBalances_ColPriceMaxZero_UsesCollateralOnlyFallback() public {
         _mockOnePosition(
             COL_TOKEN,
             500e6,
@@ -577,15 +742,15 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(500e6));
     }
 
     /// @notice Zero max side of the index token price (min side healthy, collateral healthy)
     ///  fires the `indexPrice.max == 0` operand of the guard — the position is valued
-    ///  collateral-only, with unrealized PnL excluded.
-    function test_GetGmxPositionBalances_IndexPriceMaxZero_FallsBackToRawCollateral() public {
+    ///  valued collateral-only, with unrealized PnL excluded.
+    function test_GetGmxPositionBalances_IndexPriceMaxZero_UsesCollateralOnlyFallback() public {
         uint256 collateralAmount = 1000e6;
         // isLong = false with a fabricated +100% basePnlUsd; a healthy min with zero max
         // must still trigger the guard via the indexPrice.max operand.
@@ -600,13 +765,13 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(collateralAmount));
     }
 
-    /// @notice _fetchPositionInfos try/catch fallback: Reader reverts → collateral-only.
-    function test_GetGmxPositionBalances_PositionInfoListReverts_FallsBackToCollateralOnly() public {
+    /// @notice _fetchPositionInfos try/catch fallback: Reader reverts → valued collateral-only.
+    function test_GetGmxPositionBalances_PositionInfoListReverts_UsesCollateralOnlyFallback() public {
         // One position in the raw list
         Position.Props[] memory positions = new Position.Props[](1);
         positions[0].addresses.collateralToken = COL_TOKEN;
@@ -635,13 +800,13 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = gmxHarness.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(777e6));
     }
 
-    /// @notice An empty info list with open positions degrades to _collateralOnlyBalances.
-    function test_GetGmxPositionBalances_EmptyPositionInfoList_FallsBackToCollateralOnly() public {
+    /// @notice An empty info list with open positions degrades to collateral-only balances.
+    function test_GetGmxPositionBalances_EmptyPositionInfoList_UsesCollateralOnlyFallback() public {
         Position.Props[] memory positions = new Position.Props[](1);
         positions[0].addresses.collateralToken = COL_TOKEN;
         positions[0].addresses.market = MARKET;
@@ -669,7 +834,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = gmxHarness.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(777e6));
     }
@@ -677,7 +842,7 @@ contract GmxLibTest is Test {
     /// @notice _safeGetGmxPrice catch branch: Chainlink reverts → zero price →
     ///         prices passed to getAccountPositionInfoList are zero →
     ///         that call also reverts → collateral-only fallback.
-    function test_GetGmxPositionBalances_ChainlinkReverts_ZeroPrice_FallsBackToCollateralOnly() public {
+    function test_GetGmxPositionBalances_ChainlinkReverts_ZeroPrice_UsesCollateralOnlyFallback() public {
         Position.Props[] memory positions = new Position.Props[](1);
         positions[0].addresses.collateralToken = COL_TOKEN;
         positions[0].addresses.market = MARKET;
@@ -705,7 +870,7 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = gmxHarness.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(500e6));
     }
@@ -720,7 +885,7 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // net = 1000e6 + 0 + 0 - 0 = 1000e6
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].amount, int256(1000e6));
     }
 
@@ -923,10 +1088,12 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 3);
+        assertEq(balances.length, 4);
         assertEq(balances[0].amount, int256(100e6));
         assertEq(balances[1].amount, int256(200e6));
         assertEq(balances[2].amount, int256(300e6));
+        assertEq(balances[3].token, address(0));
+        assertEq(balances[3].amount, 1);
     }
 
     /// @notice When two positions are in different markets that share a token,
@@ -1037,9 +1204,11 @@ contract GmxLibTest is Test {
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(emptyOrders));
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 3);
         assertEq(balances[0].amount, int256(100e6));
         assertEq(balances[1].amount, int256(200e6));
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
     }
 
     // =========================================================================
@@ -1127,6 +1296,75 @@ contract GmxLibTest is Test {
         assertEq(balances[1].amount, int256(collateralAmount));
     }
 
+    /// @notice Ordinary unvested collateral contributes its remaining raw value until GMX applies a reduction.
+    function test_GetGmxPositionBalances_UnvestedCollateral_ValuesRemainingAmountUntilReduction() public {
+        uint256 timeKey = 123;
+        bytes32 amountKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_AMOUNT_KEY, MARKET, COL_TOKEN, timeKey, address(this))
+        );
+        GmxCallbackLib.GmxCallbackSlot storage cb = GmxCallbackLib.gmxCallbackData();
+        cb.claimableCollateralKeys.values.push(amountKey);
+        cb.claimableCollateralKeys.positions[amountKey] = 1;
+        cb.claimableCollateralInfo[amountKey] = GmxCallbackLib.ClaimableCollateralInfo({
+            token: COL_TOKEN,
+            market: MARKET,
+            timeKey: timeKey
+        });
+
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector), abi.encode(uint256(0)));
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, amountKey),
+            abi.encode(uint256(1000))
+        );
+        bytes32 claimedKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMED_COLLATERAL_AMOUNT_KEY, MARKET, COL_TOKEN, timeKey, address(this))
+        );
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, claimedKey),
+            abi.encode(uint256(250))
+        );
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, GmxCallbackLib.CLAIMABLE_COLLATERAL_TIME_DIVISOR_KEY),
+            abi.encode(uint256(1))
+        );
+        vm.mockCall(
+            GMX_READER,
+            abi.encodeWithSelector(Reader.getAccountPositions.selector),
+            abi.encode(new Position.Props[](0))
+        );
+        vm.mockCall(
+            GMX_READER,
+            abi.encodeWithSelector(Reader.getAccountOrders.selector),
+            abi.encode(new ReaderUtils.OrderInfo[](0))
+        );
+
+        AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(address(this));
+        assertEq(balances.length, 1);
+        assertEq(balances[0].token, COL_TOKEN);
+        assertEq(balances[0].amount, 750, "NAV must include the unclaimed rebate during vesting");
+
+        bytes32 reductionKey = keccak256(
+            abi.encode(
+                GmxCallbackLib.CLAIMABLE_COLLATERAL_REDUCTION_FACTOR_KEY,
+                MARKET,
+                COL_TOKEN,
+                timeKey,
+                address(this)
+            )
+        );
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, reductionKey),
+            abi.encode(uint256(1e30))
+        );
+
+        balances = GmxLib.getGmxPositionBalances(address(this));
+        assertEq(balances.length, 0, "a late reduction must immediately replace the optimistic NAV amount");
+    }
+
     /// @notice Open-position funding fees (from PositionInfo) and post-update claimable funding
     ///  (from DataStore) are independent values and must both be returned without double-counting.
     function test_GetGmxPositionBalances_OpenPositionAndCallbackFunding_NotDoubleCounted() public {
@@ -1158,11 +1396,13 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(address(this));
 
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 3);
         assertEq(balances[0].token, LONG_TOKEN);
         assertEq(balances[0].amount, int256(positionFunding));
         assertEq(balances[1].token, LONG_TOKEN);
         assertEq(balances[1].amount, int256(dataStoreFunding));
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
     }
 
     // =========================================================================
@@ -1307,9 +1547,45 @@ contract GmxLibTest is Test {
         assertEq(GmxAdapterLib.claimableCollateralAmount(amountKey, address(this)), 0);
     }
 
+    function test_UnvestedCollateral_FullyClaimed_ReturnsZero() public {
+        uint256 timeKey = block.timestamp + 1;
+        uint256 amount = 0.5 ether;
+        bytes32 amountKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMABLE_COLLATERAL_AMOUNT_KEY, MARKET, COL_TOKEN, timeKey, address(this))
+        );
+        bytes32 claimedKey = keccak256(
+            abi.encode(GmxCallbackLib.CLAIMED_COLLATERAL_AMOUNT_KEY, MARKET, COL_TOKEN, timeKey, address(this))
+        );
+
+        GmxCallbackLib.GmxCallbackSlot storage cb = GmxCallbackLib.gmxCallbackData();
+        cb.claimableCollateralInfo[amountKey] = GmxCallbackLib.ClaimableCollateralInfo({
+            token: COL_TOKEN,
+            market: MARKET,
+            timeKey: timeKey
+        });
+
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector), abi.encode(uint256(0)));
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector, amountKey), abi.encode(amount));
+        vm.mockCall(GMX_DATA_STORE, abi.encodeWithSelector(DataStore.getUint.selector, claimedKey), abi.encode(amount));
+        vm.mockCall(
+            GMX_DATA_STORE,
+            abi.encodeWithSelector(DataStore.getUint.selector, GmxCallbackLib.CLAIMABLE_COLLATERAL_TIME_DIVISOR_KEY),
+            abi.encode(uint256(1))
+        );
+
+        GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers.getClaimableCollateralAmount(
+            amountKey,
+            cb.claimableCollateralInfo[amountKey],
+            address(this)
+        );
+        assertEq(status.amount, 0);
+        assertEq(status.navAmount, 0);
+        assertFalse(status.hasPending);
+    }
+
     /// @notice If GMX increases CLAIMABLE_COLLATERAL_TIME_DIVISOR after the timeKey
-    ///  is recorded, the raw subtraction can underflow. The library must saturate at
-    ///  zero and return an unvested (zero-factor) amount instead of reverting.
+    ///  is recorded, the raw subtraction can underflow. The library must keep the bucket
+    ///  unvested without reverting: zero claimable now, with its raw value retained in NAV.
     function test_ClaimableCollateralAmount_DivisorIncrease_DoesNotUnderflow() public {
         address market = MARKET;
         address token = COL_TOKEN;
@@ -1337,8 +1613,14 @@ contract GmxLibTest is Test {
             abi.encode(uint256(1))
         );
 
-        // Must not revert; with factor == 0 the claimable amount is 0 (unvested).
-        assertEq(GmxAdapterLib.claimableCollateralAmount(amountKey, address(this)), 0);
+        GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers.getClaimableCollateralAmount(
+            amountKey,
+            cb.claimableCollateralInfo[amountKey],
+            address(this)
+        );
+        assertEq(status.amount, 0, "the postponed bucket must not be claimable now");
+        assertEq(status.navAmount, amount, "the postponed bucket must retain its raw NAV value");
+        assertTrue(status.hasPending);
     }
 
     /// @notice Callback-recorded funding fees on the short token are also returned.
@@ -1419,22 +1701,22 @@ contract GmxLibTest is Test {
     // Fallback price feeds for GMX Data Stream index tokens
     // =========================================================================
 
-    function test_SafeGetGmxPrice_Fallback_LIT() public {
+    function test_SafeGetGmxPrice_Fallback_SPY() public {
         uint256 answer = 0.5e8; // $0.50, 8 decimals
-        uint256 expected = (answer * LIT_MULTIPLIER) / FLOAT_PRECISION;
+        uint256 expected = (answer * SPY_MULTIPLIER) / FLOAT_PRECISION;
 
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(answer), uint256(0), block.timestamp, uint80(1))
         );
 
-        Price.Props memory price = gmxHarness.safeGetGmxPrice(LIT_TOKEN);
+        Price.Props memory price = gmxHarness.safeGetGmxPrice(SPY_TOKEN);
         assertEq(price.min, expected);
         assertEq(price.max, expected);
     }
@@ -1444,16 +1726,16 @@ contract GmxLibTest is Test {
 
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 27 hours, uint80(1))
         );
 
-        Price.Props memory price = gmxHarness.safeGetGmxPrice(LIT_TOKEN);
+        Price.Props memory price = gmxHarness.safeGetGmxPrice(SPY_TOKEN);
         assertEq(price.min, 0);
         assertEq(price.max, 0);
     }
@@ -1461,16 +1743,16 @@ contract GmxLibTest is Test {
     function test_SafeGetGmxPrice_Fallback_InvalidAnswer() public {
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0), uint256(0), block.timestamp, uint80(1))
         );
 
-        Price.Props memory price = gmxHarness.safeGetGmxPrice(LIT_TOKEN);
+        Price.Props memory price = gmxHarness.safeGetGmxPrice(SPY_TOKEN);
         assertEq(price.min, 0);
         assertEq(price.max, 0);
     }
@@ -1505,7 +1787,7 @@ contract GmxLibTest is Test {
     }
 
     function test_IsIndexTokenPriced_Provider() public {
-        address token = LIT_TOKEN;
+        address token = SPY_TOKEN;
         vm.mockCall(
             GMX_CHAINLINK_PRICE_FEED,
             abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, token, ""),
@@ -1518,14 +1800,14 @@ contract GmxLibTest is Test {
     }
 
     function test_IsIndexTokenPriced_Fallback() public {
-        address token = LIT_TOKEN;
+        address token = SPY_TOKEN;
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
             abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, token, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp, uint80(1))
         );
@@ -1535,14 +1817,14 @@ contract GmxLibTest is Test {
 
     /// @notice A fallback feed that returns a non-positive price is treated as unpriced.
     function test_IsIndexTokenPriced_Fallback_InvalidPrice_ReturnsFalse() public {
-        address token = LIT_TOKEN;
+        address token = SPY_TOKEN;
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
             abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, token, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0), uint256(0), block.timestamp, uint80(1))
         );
@@ -1571,16 +1853,16 @@ contract GmxLibTest is Test {
         vm.warp(1_700_000_000);
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 27 hours, uint80(1))
         );
 
-        assertFalse(gmxHarness.isIndexTokenPriced(LIT_TOKEN));
+        assertFalse(gmxHarness.isIndexTokenPriced(SPY_TOKEN));
     }
 
     /// @notice SPY regression: a feed updated just past its 24h heartbeat (+25s jitter)
@@ -1589,16 +1871,16 @@ contract GmxLibTest is Test {
         vm.warp(1_700_000_000);
         vm.mockCallRevert(
             GMX_CHAINLINK_PRICE_FEED,
-            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, LIT_TOKEN, ""),
+            abi.encodeWithSelector(ChainlinkPriceFeedProvider.getOraclePrice.selector, SPY_TOKEN, ""),
             abi.encode("no price feed")
         );
         vm.mockCall(
-            LIT_FEED,
+            SPY_FEED,
             abi.encodeWithSelector(IPriceFeed.latestRoundData.selector),
             abi.encode(uint80(1), int256(0.5e8), uint256(0), block.timestamp - 24 hours - 25 seconds, uint80(1))
         );
 
-        assertTrue(gmxHarness.isIndexTokenPriced(LIT_TOKEN));
+        assertTrue(gmxHarness.isIndexTokenPriced(SPY_TOKEN));
     }
 
     /// @notice Zero long/short token price on an executed position with positive PnL:
@@ -1653,7 +1935,7 @@ contract GmxLibTest is Test {
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
         // Fail-soft: PnL is still valued (no collateral-only fallback, no fabricated cap).
-        assertEq(balances.length, 1);
+        assertEq(balances.length, 2);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(1100e6)); // 1000e6 + 100e30 / 1e24
     }
@@ -1666,10 +1948,12 @@ contract GmxLibTest is Test {
 
         ReaderUtils.OrderInfo[] memory orders = new ReaderUtils.OrderInfo[](1);
         orders[0].order.numbers.orderType = Order.OrderType.MarketIncrease;
+        orders[0].order.addresses.market = MARKET;
         orders[0].order.addresses.initialCollateralToken = COL_TOKEN;
         orders[0].order.numbers.initialCollateralDeltaAmount = 500e6;
         orders[0].order.numbers.executionFee = 0.001 ether;
         vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getAccountOrders.selector), abi.encode(orders));
+        vm.mockCall(GMX_READER, abi.encodeWithSelector(Reader.getMarket.selector), abi.encode(_buildMarket()));
 
         // The collateral token cannot be priced via the GMX provider; the pending-order
         //  path must not consult it and must not drop or fabricate the amount.
@@ -1680,10 +1964,12 @@ contract GmxLibTest is Test {
         );
 
         AppTokenBalance[] memory balances = GmxLib.getGmxPositionBalances(POOL);
-        assertEq(balances.length, 2);
+        assertEq(balances.length, 3);
         assertEq(balances[0].token, COL_TOKEN);
         assertEq(balances[0].amount, int256(500e6));
         assertEq(balances[1].token, WRAPPED_NATIVE);
         assertEq(balances[1].amount, int256(0.001 ether));
+        assertEq(balances[2].token, address(0));
+        assertEq(balances[2].amount, 1);
     }
 }

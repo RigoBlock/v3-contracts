@@ -47,9 +47,6 @@ describe("MixinStorageAccessible", async () => {
     it("can read beacon and upgrade implementation", async () => {
       const { factory, pool } = await setupTests();
       const { ethers } = await network.getOrCreate();
-      const extension = await ethers.deployContract("EUpgrade", [
-        await factory.getAddress(),
-      ]);
       const ePool = await ethers.getContractAt(
         "EUpgrade",
         await pool.getAddress(),

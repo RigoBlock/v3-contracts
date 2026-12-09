@@ -8,8 +8,8 @@ import {Market} from "gmx-synthetics/market/Market.sol";
 import {Position} from "gmx-synthetics/position/Position.sol";
 import {Order} from "gmx-synthetics/order/Order.sol";
 import {Reader} from "gmx-synthetics/reader/Reader.sol";
-import {ReaderUtils} from "gmx-synthetics/reader/ReaderUtils.sol";
 import {ReaderPositionUtils} from "gmx-synthetics/reader/ReaderPositionUtils.sol";
+import {ReaderUtils} from "gmx-synthetics/reader/ReaderUtils.sol";
 import {MarketUtils} from "gmx-synthetics/market/MarketUtils.sol";
 import {OracleUtils} from "gmx-synthetics/oracle/OracleUtils.sol";
 import {ChainlinkPriceFeedProvider} from "gmx-synthetics/oracle/ChainlinkPriceFeedProvider.sol";
@@ -40,10 +40,14 @@ library GmxLib {
         uint256 total = posBal.length + ordBal.length + cbBal.length;
         if (total == 0) return balances;
 
-        balances = new AppTokenBalance[](total);
+        bool trackNative = posBal.length != 0 || ordBal.length != 0;
+        balances = new AppTokenBalance[](total + (trackNative ? 1 : 0));
         uint256 offset = _copyBalances(balances, 0, posBal);
         offset = _copyBalances(balances, offset, ordBal);
-        _copyBalances(balances, offset, cbBal);
+        offset = _copyBalances(balances, offset, cbBal);
+        if (trackNative) {
+            balances[offset] = AppTokenBalance({token: address(0), amount: 1});
+        }
     }
 
     /// @notice Returns the best available GMX price for `token`.
@@ -205,9 +209,10 @@ library GmxLib {
         for (uint256 i; i < keyCount; ++i) {
             bytes32 key = callbackData.claimableCollateralKeys.values[i];
             GmxCallbackLib.ClaimableCollateralInfo memory info = callbackData.claimableCollateralInfo[key];
-            uint256 amount = GmxClaimableHelpers.getClaimableCollateralAmount(key, info, account);
-            if (amount > 0) {
-                tmp[count++] = AppTokenBalance({token: info.token, amount: amount.toInt256()});
+            GmxClaimableHelpers.ClaimableCollateralStatus memory status = GmxClaimableHelpers
+                .getClaimableCollateralAmount(key, info, account);
+            if (status.navAmount > 0) {
+                tmp[count++] = AppTokenBalance({token: info.token, amount: status.navAmount.toInt256()});
             }
         }
 
@@ -265,17 +270,17 @@ library GmxLib {
     ) private pure returns (uint256) {
         address colToken = posInfo.position.addresses.collateralToken;
         int256 net = _computeGmxNetCollateral(posInfo, mktPrices.indexTokenPrice);
+        uint256 cl = posInfo.fees.funding.claimableLongTokenAmount;
+        uint256 cs = posInfo.fees.funding.claimableShortTokenAmount;
 
-        if (net > 0) {
-            tmp[count++] = AppTokenBalance({token: colToken, amount: net});
+        if (net > 0 || (cl == 0 && cs == 0)) {
+            tmp[count++] = AppTokenBalance({token: colToken, amount: net > 0 ? net : int256(1)});
         }
 
-        uint256 cl = posInfo.fees.funding.claimableLongTokenAmount;
         if (cl > 0) {
             tmp[count++] = AppTokenBalance({token: mkt.longToken, amount: cl.toInt256()});
         }
 
-        uint256 cs = posInfo.fees.funding.claimableShortTokenAmount;
         if (cs > 0) {
             tmp[count++] = AppTokenBalance({token: mkt.shortToken, amount: cs.toInt256()});
         }
@@ -289,8 +294,8 @@ library GmxLib {
     ) private pure returns (int256 netCollateral) {
         Price.Props memory colPrice = posInfo.fees.collateralTokenPrice;
 
-        // A zero index price fabricates a +/-100% PnL; a zero collateral price breaks the
-        // USD-to-collateral conversion. Value collateral-only in both cases.
+        // If prices are unavailable, ignore PnL, impact, and fees rather than fabricating them.
+        // Pool operations continue with the collateral-only approximation, as documented.
         if (colPrice.min == 0 || colPrice.max == 0 || indexPrice.min == 0 || indexPrice.max == 0) {
             return posInfo.position.numbers.collateralAmount.toInt256();
         }

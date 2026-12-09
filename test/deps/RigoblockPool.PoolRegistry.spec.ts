@@ -132,7 +132,7 @@ describe("PoolRegistry", async () => {
 
   describe("setRigoblockDao", async () => {
     it("should revert if caller not dao address", async () => {
-      const { factory, registry, user1, user2 } = await setupTests();
+      const { factory, registry, user2 } = await setupTests();
       await expect(
         connect(registry, user2).setRigoblockDao(ZeroAddress),
       ).to.be.revertedWith("REGISTRY_CALLER_NOT_DAO_ERROR");

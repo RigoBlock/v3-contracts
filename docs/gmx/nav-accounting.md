@@ -30,13 +30,13 @@ Before querying GMX, `EApps` checks whether the pool has any GMX activity via `A
 
 ```solidity
 // ApplicationsLib tracks which external apps are active for this pool.
-// The GMX_V2_POSITIONS bit is set the first time createIncreaseOrder is called
+// The GMX_V2_POSITIONS bit is set the first time createOrder is called
 // (via StorageLib.activeApplications().storeApplication(GMX_V2_POSITIONS)).
 // If the bit is not set, the pool has never had a GMX position and
 // GmxLib.getGmxPositionBalances is never invoked — no RPC calls to Arbitrum Reader.
 ```
 
-This gate is the **primary multi-chain safety boundary**: because `AGmxV2.createIncreaseOrder`
+This gate is the **primary multi-chain safety boundary**: because `AGmxV2.createOrder`
 guards its constructor with `GmxConstants.ARBITRUM_CHAIN_ID`, the `GMX_V2_POSITIONS` bit is
 never set on non-Arbitrum deployments, so `GmxLib` is never called there.
 
@@ -77,8 +77,9 @@ they are NOT threaded through constructor parameters.
 
 Some GMX synthetic index tokens (e.g. LIT/USD, XMR/USD) are priced off-chain via
 Data Streams and therefore have no on-chain `priceFeed` entry in the GMX
-Chainlink provider. If such a token were left unpriced, any position using it as
-an index token would have its unrealised PnL excluded from NAV.
+Chainlink provider. Rigoblock cannot read those signed Data Stream prices in its NAV path. If such
+a token were left unpriced, any position using it as an index token would have its unrealised PnL
+excluded from NAV.
 
 `GmxFallback` keeps a hardcoded, batched list of fallback entries that
 map each synthetic index token address to an on-chain Chainlink USD aggregator
@@ -91,18 +92,20 @@ uint256 scaledPrice = (answer * multiplier) / 1e30;
 
 - `GmxAdapterLib.isIndexTokenPriced()` returns `true` for tokens priced by either the GMX
   provider or the fallback list.
-- `AGmxV2.createIncreaseOrder()` rejects markets whose `indexToken` is not priced,
+- `AGmxV2.createOrder()` rejects markets whose `indexToken` is not priced,
   preventing new NAV blind spots.
 - The fallback list lives in `GmxFallback.getFallbackPriceFeed()` and is maintained by the
   scripts in `scripts/gmx/`.
 
 **Bug bounty scope note.** The fallback mapping is generated against a pinned fork block
-(`Constants.ARB_BLOCK`), and the fork tests verify it against chain state at that block.
+(`Constants.ARB_GMX_BLOCK`), and the fork tests verify it against chain state at that block.
 Changes to the mapping that result solely from bumping the pinned block — e.g. a Chainlink
-Data Stream going stale, or GMX deprecating/delisting a synthetic token — are considered
+fallback aggregator going stale, or GMX deprecating/delisting a synthetic token — are considered
 informative maintenance, not vulnerabilities, and are out of scope of the bug bounty
-program. In-scope findings are wrong multipliers/feeds relative to on-chain GMX config at
-the pinned block, or code defects in the pricing logic itself.
+program. A stale fallback aggregator is not necessarily a stale GMX Data Stream: GMX may continue
+executing with fresh signed prices while Rigoblock rejects new orders and uses collateral-only NAV.
+In-scope findings are wrong multipliers/feeds relative to on-chain GMX config at the pinned block,
+or code defects in the pricing logic itself.
 
 ### 5. Get Position Info
 
@@ -148,7 +151,9 @@ The `claimableLongTokenAmount` / `claimableShortTokenAmount` values returned by 
 ```solidity
 address colToken = posInfo.position.addresses.collateralToken;
 int256 net = _computeGmxNetCollateral(posInfo);
-if (net > 0) tmp[count++] = AppTokenBalance({token: colToken, amount: net});
+if (net > 0 || (cl == 0 && cs == 0)) {
+    tmp[count++] = AppTokenBalance({token: colToken, amount: net > 0 ? net : int256(1)});
+}
 ```
 
 **Why native tokens?**
@@ -161,13 +166,12 @@ if (net > 0) tmp[count++] = AppTokenBalance({token: colToken, amount: net});
 
 ## Address Constants (Arbitrum One)
 
-All canonical GMX addresses live in `GmxConstants.sol` (updated for the GMX v2.2c
-address rotation of ~Sep 15-16 2026 — cross-check live addresses against GMX's
-`updates` branch `docs/contracts.json`, not `main`):
+All canonical GMX addresses live in `GmxConstants.sol` (updated for the GMX v2.2.1
+October 2026 deployment):
 
 ```solidity
 uint256 internal constant ARBITRUM_CHAIN_ID          = 42161;
-address internal constant _GMX_READER                = 0xfA26cBb46e2614609406de08CA1Dc7f70a684184;
+address internal constant _GMX_READER                = 0xAda708aFf0f1D784D28cd8Ff4d6D977fF9599e5D;
 address internal constant _GMX_DATA_STORE            = 0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8;
 address internal constant _GMX_REFERRAL_STORAGE      = 0xe6fab3F0c7199b0d34d7FbE83394fc0e0D06e99d;
 address internal constant _GMX_CHAINLINK_PRICE_FEED  = 0x90218fbb064b1475E4382b041Cc7ccF08AF718B0;
@@ -206,9 +210,9 @@ Both paths ensure GMX queries add negligible overhead to pools with no activity.
 
 ## Staleness Handling
 
-GMX position data inherits Chainlink oracle staleness. `IGmxChainlinkPriceFeedProvider.getOraclePrice(token, "")` delegates to the configured Chainlink aggregator; no additional freshness check is applied inside `GmxLib`. Production usage should ensure Chainlink feeds are live.
+GMX position data inherits Chainlink oracle staleness. The primary GMX provider enforces GMX's per-token `PRICE_FEED_HEARTBEAT_DURATION`; `GmxLib` adds no second freshness check on that path. Production usage should ensure Chainlink feeds are live.
 
-`GmxLib.getGmxPrice` wraps the call in a `try/catch` — if the oracle reverts (paused, feed removed, etc.) it falls back to the hardcoded Chainlink aggregator. If the fallback is also unavailable/stale, it returns a zero `Price.Props`, which causes the position to be valued at zero collateral only (fallback via `_collateralOnlyBalances`).
+`GmxLib.getGmxPrice` wraps the call in a `try/catch` — if the provider reverts (paused, missing, stale, or removed feed) it falls back to the hardcoded Chainlink aggregator, which instead uses Rigoblock's global 26-hour heartbeat. If the fallback is also unavailable/stale, it returns a zero `Price.Props`. The position retains its collateral-only balance, and all pool operations remain available. Thus primary-feed and fallback-feed failure triggers differ by configuration, but both converge on the same documented collateral-only behavior.
 
 ### Why the fallback heartbeat is 26 hours
 
@@ -216,7 +220,7 @@ GMX position data inherits Chainlink oracle staleness. `IGmxChainlinkPriceFeedPr
 
 ### Zero-price semantics
 
-A zero index-token price must never reach GMX's PnL math: GMX's `getPositionPnlUsd` does not guard against it and would fabricate a −100% (long) or +100% (short) PnL. `_computeGmxNetCollateral` therefore checks both the collateral price and the index-token price (`GmxLib.sol`), and if either reads zero it values the position **collateral-only** — deposited collateral without unrealised PnL, price impact, or fees. Note this is deliberate: collateral could legitimately price near zero in a total collapse, and collateral-only is the conservative treatment in both cases.
+A zero index-token price must never reach GMX's PnL math: GMX's `getPositionPnlUsd` does not guard against it and would fabricate a −100% (long) or +100% (short) PnL. `_computeGmxNetCollateral` therefore checks both the collateral price and the index-token price (`GmxLib.sol`). If either reads zero, PnL is unknowable—not zero—and the position retains its **collateral-only** balance. Mint, burn, purge, and NAV updates continue normally.
 
 ### Checks deliberately not performed
 
@@ -225,34 +229,40 @@ The following are intentionally omitted; please do not report them:
 - **`updatedAt` in the future** (`updatedAt > block.timestamp`): would require a Chainlink aggregator stamping rounds with a future timestamp. That is a catastrophic feed failure, i.e. third-party oracle misbehaviour, which is out of scope of the bug bounty program. No gas is spent guarding it.
 - **Per-feed heartbeat bounds**: the single 26h constant covers all rows; a per-feed bound packed into the `uint168` would add lookup cost for no security gain (see margin argument above).
 
-> **NAV impact of fallback:** `_collateralOnlyBalances` reports the raw deposited collateral, ignoring unrealised PnL, price impact, and fees. During an oracle or Reader outage this can **overstate** NAV for positions with negative PnL/fees. The alternative — reverting `EApps.getAppTokenBalances` — would halt deposits, withdrawals, and NAV updates for the entire outage, which is considered worse than a temporary, bounded overstatement. This trade-off is recorded as an acknowledged Info finding in `docs/gmx/security.md`. The ABI types used to decode Reader output are imported from the pinned `lib/gmx-synthetics` submodule, so hand-copied decode drift cannot silently trigger this fallback.
+> **NAV impact of fallback:** `_collateralOnlyBalances` ignores unrealised PnL, price impact, and fees. Collateral-only is not a lower bound or a universally conservative estimate: it can overstate a losing position or underestimate a profitable one for as long as an oracle or Reader outage persists. Zeroing collateral would create the opposite error and potential mint/burn dilution; blocking the pool would create a GMX-specific DoS for every holder. The protocol therefore accepts this bounded-information approximation and keeps mint, burn, purge, and NAV updates available. The app cannot be purged while an open position reports collateral or the dust sentinel. Changed v2.2.1 Reader ABI types are imported from the pinned `2026-10-23-deployments` submodule.
 
-## Negative Net Position Value
+## Negative and Zero Net Position Value
 
-`_computeGmxNetCollateral` returns `int256`. It may produce a negative result when the sum of estimated fees (`totalCostAmount`) exceeds the remaining collateral. `_appendGmxPosBalances` floors this to zero:
+`_computeGmxNetCollateral` returns `int256`. Negative or zero net values do not add an uncertain
+liability; instead, the position reports one wei when it has no claimable funding entries. The
+non-empty balance prevents `purgeInactiveTokensAndApps` from dropping the GMX app while the position
+remains open, so recovery or liquidation proceeds remain visible. Ordinary unvested claimable
+collateral (zero factor and zero reduction) contributes its remaining raw `amount - claimed` to NAV
+during the delay, because GMX defaults such buckets to fully claimable after the delay if the factor
+and reduction remain zero. Its immediately claimable amount is still zero during vesting. Factor- or
+reduction-adjusted buckets keep the GMX claim-time math. The positive NAV amount prevents purging,
+and premature claims cannot remove the storage key. GMX does not decrement the account's raw rebate
+key on claims, so a partial-factor claim can leave `claimed < amount` with nothing left to claim;
+such fully claimed keys are removed.
 
-```solidity
-int256 net = _computeGmxNetCollateral(posInfo);
-if (net > 0) { /* include in NAV */ }
-// if net <= 0: silently skipped — zero contribution
-```
+**Late-reduction risk.** GMX's config keeper can set a reduction factor at any time, including during
+the delay. The remaining raw value is therefore an optimistic valuation while the factor and
+reduction remain zero. If a reduction arrives, the next NAV computation immediately replaces the raw amount with the
+current factor/reduction-adjusted amount. No arbitrary haircut is applied: it would substitute a
+different valuation error, while returning to zero would restore the original mint/dilution window.
+Operators should monitor GMX's factor and reduction configuration events for tracked rebates.
 
-**Why this is correct:**
+**Time-divisor changes.** If GMX increases `CLAIMABLE_COLLATERAL_TIME_DIVISOR` after a key is
+recorded, the recomputed maturity can move into the future. The saturated `timeDiff = 0` branch then
+keeps the remaining raw value in NAV beyond the original vesting schedule while the immediately
+claimable amount remains zero. This is the same external-configuration timing risk as a late
+reduction, extended over a potentially longer window; operators should monitor divisor changes too.
 
-GMX has automatic liquidation and ADL (auto-deleveraging) mechanics that kick in before a position's collateral drops to zero. Before the net value can realistically go negative:
-
-1. The position breaches the minimum collateral ratio → GMX marks it for liquidation.
-2. A keeper calls `liquidatePosition` → remaining collateral (minus liquidation fee) is returned to the pool.
-3. The pool receives back whatever collateral survived. It cannot owe GMX anything beyond what was deposited.
-
-When `_computeGmxNetCollateral` returns a negative number, it means:
-
-- Our fee estimate is conservative and overshoots actual fees, **or**
-- The position is already in the liquidation queue (keepers will execute shortly)
-
-In both cases, reporting **zero** is the correct NAV contribution — not a negative one. The `AppTokenBalance.amount` field is `int256` (capable of expressing negative values), but GmxLib deliberately does not use that capability for position values.
-
-**Note on `AppTokenBalance.amount` being `int256`:** This signed type exists because the broader NAV infrastructure uses `convertBatchTokenAmounts` which accepts signed amounts (supporting the virtual supply cross-chain model). A negative wallet balance is semantically meaningful there; a negative GMX position value is not.
+A separate one-wei native-ETH entry is appended whenever an open position or pending order
+contributes balances. This covers keeper-created liquidation/ADL unwraps and unused execution-fee
+refunds, both of which can arrive as native ETH regardless of the collateral or PnL token. Funding
+or claimable balances without a position/order, a WETH pool base token, and unrelated active WETH
+wallet balances do not retain the sentinel; native ETH can be pruned after all GMX exposure ends.
 
 ## Collateral Token Tracking Design
 
@@ -260,14 +270,14 @@ In both cases, reporting **zero** is the correct NAV contribution — not a nega
 
 1. Pool owner swaps ETH → USDC via `AUniswap` / `A0xRouter`
 2. The swap adapter calls `_trackToken(USDC)` on token arrival → USDC enters `activeTokensSet`
-3. Pool owner calls `createIncreaseOrder` with USDC collateral
-4. `createIncreaseOrder` calls `_trackToken(params.initialCollateralToken)` — no-op if already tracked; ensures tracking if token arrived via direct transfer (bypassing swap adapters)
+3. Pool owner calls `createOrder` with USDC collateral
+4. `createOrder` calls `_trackToken(params.initialCollateralToken)` — no-op if already tracked; ensures tracking if token arrived via direct transfer (bypassing swap adapters)
 5. USDC leaves pool wallet → GMX OrderVault → position opened in DataStore
 6. **While open**: `GmxLib` returns `{token: USDC, amount: net}` via `EApps` → USDC found `inApp` → purge protection active → NAV correct
-7. Pool owner calls `createDecreaseOrder` → position executed → USDC returns to pool wallet
+7. Pool owner calls `createOrder` → position executed → USDC returns to pool wallet
 8. USDC is in `activeTokensSet` → wallet balance counted in NAV ✓
 
-**Why `createIncreaseOrder` ALWAYS calls `_trackToken`:**
+**Why `createOrder` ALWAYS calls `_trackToken`:**
 
 GMX closes positions via keeper execution, which sends collateral back to the pool wallet WITHOUT calling back into the adapter. Open time is the only reliable hook to ensure the collateral token is tracked. If the token arrived via a swap adapter it is already tracked (`_trackToken` is a no-op); if it arrived via direct external transfer, `_trackToken` adds it at open time so the returned collateral is visible after close.
 
@@ -279,7 +289,7 @@ A feedless token in a NAV path is not skipped — it reverts with `TokenPriceFee
 
 **Why both market tokens are in scope:** GMX pays funding in BOTH market tokens of a position (longToken and shortToken), regardless of direction, and `GmxLib` queries `CLAIMABLE_FUNDING_AMOUNT` for both (see `EGmxCallback.trackedMarkets` above). The pre-fix adapter validated only the collateral token and the directional PnL token at admission, so a short on a market whose non-directional token had no feed (e.g. UNI/USD, with UNI feedless and USDC fed) was admitted; accrued UNI-denominated funding later entered NAV and froze the pool. Lesson: the feed requirement applies to every token that can carry value — not just tokens the position "holds".
 
-**Admission behavior after the fix** (`AGmxV2.createIncreaseOrder`):
+**Admission behavior after the fix** (`AGmxV2.createOrder`):
 
 | Token                                          | Requirement                                                                                          | Tracked at admission?                                                                                                                      |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -295,7 +305,7 @@ Fork tests assert that shorts on markets with a feedless market token revert `To
 The `EGmxCallback` extension closes the two NAV gaps described above. It receives GMX `afterOrderExecution` callbacks from approved GMX controllers and writes two pieces of data into pool storage:
 
 1. **`trackedMarkets`** — markets that currently have an open position or still owe claimable funding fees. `GmxLib` iterates this set at NAV time and queries `CLAIMABLE_FUNDING_AMOUNT` for both market tokens, so post-close funding fees remain visible.
-2. **`claimableCollateralKeys`** — recorded `(market, token, timeKey)` keys where a decrease/liquidation/ADL created a non-zero `CLAIMABLE_COLLATERAL_AMOUNT`. `GmxLib` applies the same factor/reduction/claimed math GMX uses at claim time, so withheld rebates remain in NAV until they are claimed.
+2. **`claimableCollateralKeys`** — recorded `(market, token, timeKey)` keys where a decrease/liquidation/ADL created a non-zero `CLAIMABLE_COLLATERAL_AMOUNT`. `GmxLib` includes the remaining raw value of ordinary unvested buckets and applies GMX's factor/reduction/claimed math to adjusted buckets, so withheld rebates remain in NAV until they are claimed.
 
 The callback is routed via `ExtensionsMap` with `shouldDelegatecall = true`, so it runs in the pool's storage context. Its `onlyGmxController` modifier rejects any caller that is not flagged as a `CONTROLLER` in the GMX `RoleStore`.
 
@@ -310,7 +320,7 @@ In the worst case, the NAV scan grows linearly with the number of historic marke
 
 ### Tracking Markets at Increase Time
 
-`AGmxV2.createIncreaseOrder` adds the market to `trackedMarkets` immediately, even though increase orders do not use a per-order callback. If a future decrease callback fails (out-of-gas, keeper misconfiguration, etc.), the market is already known and funding fees can still be queried.
+`AGmxV2.createOrder` adds the market to `trackedMarkets` immediately, even though increase orders do not use a per-order callback. If a future decrease callback fails (out-of-gas, keeper misconfiguration, etc.), the market is already known and funding fees can still be queried.
 
 ### Cleanup After Claims
 

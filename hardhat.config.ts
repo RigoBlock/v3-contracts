@@ -50,7 +50,6 @@ const {
   PK,
   SOLIDITY_VERSION,
   SOLIDITY_SETTINGS,
-  LIGHTER_DEVNET_EXPLORER_URL,
   LIGHTER_DEVNET_API_URL,
   LIGHTER_DEVNET_BROWSER_URL,
 } = process.env;
@@ -109,7 +108,7 @@ if (
 }
 
 const primarySolidityVersion = SOLIDITY_VERSION || "0.8.37";
-const soliditySettings = !!SOLIDITY_SETTINGS
+const soliditySettings = SOLIDITY_SETTINGS
   ? {
       ...JSON.parse(SOLIDITY_SETTINGS),
       evmVersion: process.env.EVM_VERSION || "cancun",
@@ -337,7 +336,7 @@ const userConfig: HardhatUserConfig = {
   },
 };
 if (NODE_URL) {
-  userConfig.networks!!.custom = {
+  userConfig.networks!.custom = {
     type: "http",
     ...sharedNetworkConfig,
     url: NODE_URL,

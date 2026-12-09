@@ -1,4 +1,5 @@
 import { ethers } from "ethers";
+import type { EIP1193TypedData } from "eip-1193";
 import { readArtifact } from "../../rocketh/artifacts.js";
 import { deployScript } from "../../rocketh/deploy.js";
 import type { Environment } from "../../rocketh/config.js";
@@ -38,26 +39,27 @@ export default deployScript(
         env.addressSigners[deployer.toLowerCase() as `0x${string}`].signer;
       // the typed overloads reject the extra primaryType field that Hardhat's local
       // signer requires; this is a plain JSON-RPC boundary
-      const requestRpc = signerProvider.request.bind(signerProvider) as (args: {
-        method: string;
-        params: unknown[];
-      }) => Promise<unknown>;
+      const requestRpc = (args: {
+        method: "eth_signTypedData_v4";
+        params: [`0x${string}`, EIP1193TypedData];
+      }) => signerProvider.request(args);
       const signer = {
         getAddress: async () => deployer,
         signTypedData: async (
-          domain: unknown,
-          types: unknown,
-          message: unknown,
+          domain: EIP1193TypedData["domain"],
+          types: EIP1193TypedData["types"],
+          message: EIP1193TypedData["message"],
         ) => {
           // Hardhat signs eth_signTypedData_v4 locally via micro-eth-signer,
           // which requires an explicit primaryType field.
-          const primaryType = Object.keys(
-            types as Record<string, unknown>,
-          ).find((key) => key !== "EIP712Domain");
+          const primaryType = Object.keys(types).find(
+            (key) => key !== "EIP712Domain",
+          );
+          if (!primaryType) throw new Error("EIP-712 primary type is required");
           return requestRpc({
             method: "eth_signTypedData_v4",
             params: [deployer, { domain, types, message, primaryType }],
-          }) as Promise<string>;
+          });
         },
       } as unknown as ethers.Signer;
       console.log("Enabling HyperEVM big blocks for the deployer...");
@@ -261,7 +263,7 @@ export default deployScript(
       { considerItAsFreshDeployment: true },
     );
 
-    const poolImplementation = await env.deploy(
+    await env.deploy(
       "SmartPool",
       {
         account: deployer,

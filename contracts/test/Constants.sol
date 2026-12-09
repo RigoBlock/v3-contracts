@@ -28,9 +28,12 @@ library Constants {
     /// @dev Re-exported from ForkBlocks for backward compatibility
     uint256 internal constant UNICHAIN_BLOCK = ForkBlocks.UNICHAIN_BLOCK;
 
-    /// @notice Arbitrum One block number for fork tests (GMX adapter)
+    /// @notice Arbitrum One block number for non-GMX fork tests
     /// @dev Re-exported from ForkBlocks for backward compatibility
     uint256 internal constant ARB_BLOCK = ForkBlocks.ARB_BLOCK;
+
+    /// @notice Arbitrum One block number for GMX adapter fork tests
+    uint256 internal constant ARB_GMX_BLOCK = ForkBlocks.ARB_GMX_BLOCK;
 
     /// @notice HyperEVM block number for fork tests
     /// @dev Re-exported from ForkBlocks for backward compatibility
@@ -178,16 +181,16 @@ library Constants {
     /// @notice Uniswap Universal Router is not deployed on HyperEVM. This sentinel is checked by the Hyperliquid fixture.
     address internal constant HYPER_UNIVERSAL_ROUTER = address(0);
 
-    /// @notice GMX v2 ExchangeRouter on Arbitrum (v2.2c rotation, ~Sep 15-16 2026).
-    address internal constant ARB_GMX_EXCHANGE_ROUTER = 0x7dE39FF2e232A2203196788d37e234cF8F1b83f1;
+    /// @notice GMX v2.2.1 ExchangeRouter on Arbitrum (October 2026 deployment).
+    address internal constant ARB_GMX_EXCHANGE_ROUTER = 0x6776c2b52179BC737193DE3bc75262681006AA27;
 
     /// @notice GMX v2 DataStore on Arbitrum.
     address internal constant ARB_GMX_DATA_STORE = 0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8;
 
-    /// @notice GMX v2 Reader on Arbitrum (v2.2c rotation, ~Sep 15-16 2026).
-    address internal constant ARB_GMX_READER = 0xfA26cBb46e2614609406de08CA1Dc7f70a684184;
+    /// @notice GMX v2.2.1 Reader on Arbitrum (October 2026 deployment).
+    address internal constant ARB_GMX_READER = 0xAda708aFf0f1D784D28cd8Ff4d6D977fF9599e5D;
 
-    /// @notice GMX v2 Chainlink price feed provider on Arbitrum (v2.2c rotation, ~Sep 15-16 2026).
+    /// @notice GMX Chainlink price feed provider on Arbitrum (unchanged by the v2.2.1 rotation).
     address internal constant ARB_GMX_CHAINLINK_PRICE_FEED = 0x90218fbb064b1475E4382b041Cc7ccF08AF718B0;
 
     /// @notice GMX v2 referral storage on Arbitrum (gmx-contracts ReferralStorage).
@@ -199,15 +202,23 @@ library Constants {
     /// @notice GMX v2 ETH/USD market token (GM:ETH-USDC) on Arbitrum.
     address internal constant ARB_GMX_ETH_USD_MARKET = 0x70d95587d40A2caf56bd97485aB3Eec10Bee6336;
 
-    /// @notice GMX v2 LIT/USD market token on Arbitrum (index token has no GMX on-chain
-    ///  price feed — priced through the hardcoded fallback feed in GmxFallback.sol).
+    /// @notice GMX v2 LIT/USD market token on Arbitrum.
     address internal constant ARB_GMX_LIT_USD_MARKET = 0x044dFE01863CE85f9ECd5639eE5485c90AC320FC;
 
     /// @notice LIT index token on Arbitrum.
     address internal constant ARB_LIT_TOKEN = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
 
-    /// @notice Chainlink LIT/USD fallback feed on Arbitrum (hardcoded in GmxFallback.sol).
+    /// @notice Chainlink LIT/USD fallback feed on Arbitrum.
     address internal constant ARB_LIT_FALLBACK_FEED = 0x569dCA98c58d7A89cEE87801805A8EaAf2C72B5b;
+
+    /// @notice GMX v2 SPY/USD market token on Arbitrum (uses the GmxFallback.sol price feed).
+    address internal constant ARB_GMX_SPY_USD_MARKET = 0xcBd4c1b0c89D50793c5A3e8d96d98FcB4f1B1c47;
+
+    /// @notice SPY index token on Arbitrum.
+    address internal constant ARB_SPY_TOKEN = 0x0315441076FF6d3eA09814a2F90a1f980cF03e9e;
+
+    /// @notice Chainlink SPY/USD fallback feed on Arbitrum (hardcoded in GmxFallback.sol).
+    address internal constant ARB_SPY_FALLBACK_FEED = 0x46306F3795342117721D8DEd50fbcF6DF2b3cc10;
 
     // Optimism - use shared constants
     address internal constant OPT_USDC = CrosschainTokens.OPT_USDC;
@@ -241,8 +252,8 @@ library Constants {
     /// @notice Wrapped HYPE on HyperEVM (canonical system contract).
     address internal constant HYPER_WHYPE = 0x5555555555555555555555555555555555555555;
 
-    /// @notice USDC on LighterEVM (protocol-linked representation, devnet address).
-    address internal constant LIGHTER_USDC = 0xf2A5728d366c6d0f764Af612cD47F3608E2B4d5B;
+    /// @notice Bridged USDC (wUSDC) on LighterEVM devnet 1.3.0.
+    address internal constant LIGHTER_USDC = 0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a;
 
     /// @notice Uniswap V4 is not deployed on LighterEVM. Checked by the Lighter fixture,
     ///  mirroring the HyperEVM sentinels above.

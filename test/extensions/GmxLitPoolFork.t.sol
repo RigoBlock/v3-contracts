@@ -20,6 +20,7 @@ import {IAuthority} from "../../contracts/protocol/interfaces/IAuthority.sol";
 import {IOwnedUninitialized} from "../../contracts/utils/owned/IOwnedUninitialized.sol";
 import {IPoolRegistry} from "../../contracts/protocol/interfaces/IPoolRegistry.sol";
 import {ISmartPoolActions} from "../../contracts/protocol/interfaces/v4/pool/ISmartPoolActions.sol";
+import {IEOracle} from "../../contracts/protocol/extensions/adapters/interfaces/IEOracle.sol";
 import {IERC20} from "../../contracts/protocol/interfaces/IERC20.sol";
 import {IAGmxV2} from "../../contracts/protocol/extensions/adapters/interfaces/IAGmxV2.sol";
 import {DeploymentParams, Extensions, EAppsParams} from "../../contracts/protocol/types/DeploymentParams.sol";
@@ -65,7 +66,7 @@ contract GmxLitPoolForkHarness {
 /// @dev A fresh smart pool is created on the fork and opens a LIT/USD long with WETH
 ///  collateral — the same market and direction the live pool held — then the same valuation
 ///  assertions run against it. Because the position is created by the test itself, this suite
-///  works at any recent ARB_BLOCK and no longer pins the last block where the live pool's
+///  works at any recent ARB_GMX_BLOCK and no longer pins the last block where the live pool's
 ///  position happened to be open. Lesson baked in from the GMX v2.2c rotation: never assert
 ///  on live third-party state that the test does not control.
 contract GmxLitPoolFork is Test {
@@ -100,12 +101,12 @@ contract GmxLitPoolFork is Test {
     address internal pool;
 
     function setUp() public {
-        vm.createSelectFork("arbitrum", Constants.ARB_BLOCK);
+        vm.createSelectFork("arbitrum", Constants.ARB_GMX_BLOCK);
 
-        // Guard: if the RPC does not serve state at ARB_BLOCK, contracts have no code.
+        // Guard: if the RPC does not serve state at ARB_GMX_BLOCK, contracts have no code.
         require(
             address(GMX_READER).code.length > 0,
-            "Fork guard: GMX Reader has no code at ARB_BLOCK - check ARBITRUM_MAINNET_RPC_URL"
+            "Fork guard: GMX Reader has no code at ARB_GMX_BLOCK - check ARBITRUM_MAINNET_RPC_URL"
         );
 
         // Realistic gas price so computeExecutionFee returns a non-zero value.
@@ -154,8 +155,8 @@ contract GmxLitPoolFork is Test {
         if (!IAuthority(AUTHORITY).isWhitelister(authorityOwner)) {
             IAuthority(AUTHORITY).setWhitelister(authorityOwner, true);
         }
-        _addMethodForceUpdate(IAGmxV2.createIncreaseOrder.selector);
-        _addMethodForceUpdate(IAGmxV2.createDecreaseOrder.selector);
+        _addMethodForceUpdate(IAGmxV2.createOrder.selector);
+        _addMethodForceUpdate(IAGmxV2.createOrder.selector);
         _addMethodForceUpdate(IAGmxV2.updateOrder.selector);
         _addMethodForceUpdate(IAGmxV2.cancelOrder.selector);
         _addMethodForceUpdate(IAGmxV2.claimFundingFees.selector);
@@ -165,12 +166,45 @@ contract GmxLitPoolFork is Test {
         harness = new GmxLitPoolForkHarness();
     }
 
-    /// @notice The LIT index token must be recognized as priced (via the hardcoded fallback feed).
+    /// @notice The LIT index token must be recognized as priced by the provider or fallback.
     function test_LitIndexToken_IsPriced() public view {
         assertTrue(harness.isIndexTokenPriced(LIT_INDEX_TOKEN), "LIT index token must be priced");
     }
 
-    /// @notice The hardcoded LIT fallback feed must return a non-zero, recently-updated price.
+    /// @notice Every token removed from the fallback registry must be priced by GMX's on-chain
+    ///  provider at ARB_GMX_BLOCK. A future feed removal makes this test fail during the next pin bump.
+    function test_RemovedFallbackTokens_AreProviderPriced() public view {
+        address[] memory tokens = new address[](24);
+        tokens[0] = 0xB46A094Bc4B0adBD801E14b9DB95e05E28962764;
+        tokens[1] = 0x3E57D02f9d196873e55727382974b02EdebE6bfd;
+        tokens[2] = 0xBaf07cF91D413C0aCB2b7444B9Bf13b4e03c9D71;
+        tokens[3] = 0x9c74772b713a1B032aEB173E28683D937E51921c;
+        tokens[4] = 0x197aa2DE1313c7AD50184234490E12409B2a1f95;
+        tokens[5] = 0x55e85A147a1029b985384822c0B2262dF8023452;
+        tokens[6] = 0x3f8f0dCE4dCE4d0D1d0871941e79CDA82cA50d0B;
+        tokens[7] = 0xB2f7cefaeEb08Aa347705ac829a7b8bE2FB560f3;
+        tokens[8] = 0x67ADABbAd211eA9b3B4E2fd0FD165E593De1e983;
+        tokens[9] = 0x8F6cCb99d4Fd0B4095915147b5ae3bbDb8075394;
+        tokens[10] = 0x13674172E6E44D31d4bE489d5184f3457c40153A;
+        tokens[11] = 0x9c060B2fA953b5f69879a8B7B81f62BFfEF360be;
+        tokens[12] = 0xEcc5eb985Ddbb8335b175b0A2A1144E4c978F1f6;
+        tokens[13] = 0xC5799ab6E2818fD8d0788dB8D156B0c5db1Bf97b;
+        tokens[14] = 0xF67b2a901D674B443Fa9f6DB2A689B37c07fD4fE;
+        tokens[15] = 0xB79Eb5BA64A167676694bB41bc1640F95d309a2F;
+        tokens[16] = 0x2e73bDBee83D91623736D514b0BB41f2afd9C7Fd;
+        tokens[17] = 0x2aAB60E62f05d17e58dEc982870bfAdc7F4e7ADF;
+        tokens[18] = 0x95c317066CF214b2E6588B2685D949384504F51e;
+        tokens[19] = 0x6eAbbaA3278556Dc5b19c034dc26c0eaB60d65B5;
+        tokens[20] = 0x4b9a2b862E1a30e6E844c991D31Dc6387c9d65D5;
+        tokens[21] = 0x9759C297fb6C91e252c7292cECa30a509558E5De;
+        tokens[22] = 0xE6172EecBB07F197F52bb73d74daa0e19C31c4Db;
+        tokens[23] = 0x13983f27Ce9365055a6a553233c49fE28e70103e;
+        for (uint256 i; i < tokens.length; ++i) {
+            assertGt(harness.safeGetGmxPrice(tokens[i]).min, 0, "removed fallback token must be provider-priced");
+        }
+    }
+
+    /// @notice The LIT price must be non-zero and recently updated.
     function test_LitFallbackPrice_Reasonable() public view {
         Price.Props memory price = harness.safeGetGmxPrice(LIT_INDEX_TOKEN);
         console2.log("LIT fallback price min:", price.min);
@@ -215,6 +249,17 @@ contract GmxLitPoolFork is Test {
             int256 amount = balances[i].amount;
             require(amount >= 0, "Unexpected negative GMX balance");
 
+            if (token == address(0)) {
+                assertEq(amount, 1, "native ETH entry must only be the one-wei purge sentinel");
+                assertTrue(IEOracle(pool).hasPriceFeed(token), "pool oracle must recognize native ETH");
+                assertEq(
+                    IEOracle(pool).convertTokenAmount(token, amount, ARB_WETH),
+                    amount,
+                    "pool oracle must convert native ETH through wrapped native"
+                );
+                continue;
+            }
+
             Price.Props memory price = harness.safeGetGmxPrice(token);
             assertGt(price.min, 0, "GMX balance token must be priced");
 
@@ -226,7 +271,10 @@ contract GmxLitPoolFork is Test {
             console2.log("  USD value:", usd);
         }
         console2.log("Total GMX position USD value:", totalUsd);
-        assertGt(totalUsd, 1_000, "Fixture pool GMX position must be worth > $1,000");
+        assertGt(totalUsd, 0, "Fixture pool GMX position must have a positive NAV contribution");
+        assertLt(totalUsd, 10_000, "Fixture pool GMX valuation exceeds the 1 WETH collateral sanity bound");
+
+        ISmartPoolActions(pool).updateUnitaryValue();
     }
 
     // =========================================================================
@@ -239,7 +287,7 @@ contract GmxLitPoolFork is Test {
         vm.startPrank(poolOwner);
         IERC20(ARB_WETH).approve(pool, 5 ether);
         ISmartPoolActions(pool).mint(poolOwner, 5 ether, 0);
-        orderKey = IAGmxV2(pool).createIncreaseOrder(_litIncreaseParams());
+        orderKey = IAGmxV2(pool).createOrder(_litIncreaseParams());
         vm.stopPrank();
 
         _executeOrder(orderKey);

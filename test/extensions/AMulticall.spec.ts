@@ -340,7 +340,6 @@ describe("AMulticall", async () => {
 
     it("should support multicall with deadline", async () => {
       const { newPoolAddress, pool, user1, user2 } = await setupTests();
-      const { ethers } = await network.getOrCreate();
       const encodedSetOwnerData = pool.interface.encodeFunctionData(
         "setOwner",
         [user2.address],

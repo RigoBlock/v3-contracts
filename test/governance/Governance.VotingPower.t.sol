@@ -10,6 +10,7 @@ import {IStructs} from "../../contracts/staking/interfaces/IStructs.sol";
 import {IStaking} from "../../contracts/staking/interfaces/IStaking.sol";
 
 import {Test} from "forge-std/Test.sol";
+import {IGovernor} from "@openzeppelin-gov/governance/IGovernor.sol";
 import {ICoreBridge} from "wormhole-solidity-sdk/src/interfaces/ICoreBridge.sol";
 
 import {ReentrancyGuardTransient} from "../../contracts/protocol/libraries/ReentrancyGuardTransient.sol";
@@ -612,5 +613,196 @@ contract GovernanceVotingPowerTest is Test {
         localGov.propose(_incrementAction(), "reentrant execute");
         assertEq(localGov.proposalCount(), 1);
         assertEq(uint256(localGov.getProposalState(proposalId)), uint256(ProposalStatus.Succeeded));
+    }
+}
+
+contract GovernanceEpochOrderingTest is Test {
+    EpochStakingStub internal staking;
+    VotingPowerHarness internal governance;
+    Counter internal counter;
+    address internal whale = makeAddr("firstVoteWhale");
+    address internal voter = makeAddr("firstVoteVoter");
+
+    function setUp() public {
+        staking = new EpochStakingStub();
+        governance = new VotingPowerHarness();
+        address wormhole = makeAddr("firstVoteWormhole");
+        vm.etch(wormhole, hex"00");
+        vm.mockCall(wormhole, abi.encodeCall(ICoreBridge.chainId, ()), abi.encode(uint16(2)));
+        RigoblockGovernanceStrategy strategy = new RigoblockGovernanceStrategy(address(staking), wormhole);
+        governance.setStrategy(address(strategy));
+        governance.setParams(1, 1);
+        counter = new Counter();
+
+        vm.prank(whale);
+        staking.delegate(590_000e18);
+        vm.prank(voter);
+        staking.delegate(410_000e18);
+        vm.warp(staking.epochEnd());
+        staking.endEpoch();
+    }
+
+    function _action() internal view returns (ProposedAction[] memory actions) {
+        actions = new ProposedAction[](1);
+        actions[0] = ProposedAction({target: address(counter), data: abi.encodeCall(Counter.increment, ()), value: 0});
+    }
+
+    function _expectUnexpectedProposalState(uint256 proposalId, IGovernor.ProposalState current) internal {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IGovernor.GovernorUnexpectedProposalState.selector,
+                proposalId,
+                current,
+                bytes32(uint256(2))
+            )
+        );
+    }
+
+    function test_VotingPower_FirstVoteRoll_RejectsExitedVoter() public {
+        vm.prank(voter);
+        uint256 proposalId = governance.propose(_action(), "first vote epoch mismatch");
+        uint256 start = governance.getProposalById(proposalId).proposal.startBlockOrTime;
+
+        vm.prank(voter);
+        staking.undelegate(410_000e18);
+        vm.warp(start + 1);
+
+        vm.prank(voter);
+        vm.expectRevert(abi.encodeWithSignature("GovNoVotes(address)", voter));
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
+
+        assertEq(governance.getProposalById(proposalId).proposal.votesFor, 0);
+        assertEq(governance.proposalVotingPower(proposalId), 0);
+        assertEq(staking.globalCurrent(), 1_000_000e18);
+
+        staking.endEpoch();
+        assertEq(staking.globalCurrent(), 590_000e18);
+        vm.prank(whale);
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
+        assertEq(governance.getProposalById(proposalId).proposal.votesFor, 590_000e18);
+        assertEq(governance.proposalVotingPower(proposalId), 590_000e18);
+        assertEq(uint256(governance.getProposalState(proposalId)), uint256(ProposalStatus.Qualified));
+
+        vm.warp(block.timestamp + 1);
+        governance.execute(proposalId);
+        assertEq(counter.value(), 1);
+    }
+
+    function test_VotingPower_FirstVoteRoll_NewDelegateCountsPostRollWeight() public {
+        vm.prank(voter);
+        uint256 proposalId = governance.propose(_action(), "new first voter");
+        uint256 start = governance.getProposalById(proposalId).proposal.startBlockOrTime;
+        address lateVoter = makeAddr("lateVoter");
+
+        vm.warp(start + 1);
+        vm.prank(lateVoter);
+        staking.delegate(420_000e18);
+        assertEq(staking.getOwnerStakeByStatus(lateVoter, IStructs.StakeStatus.DELEGATED).currentEpochBalance, 0);
+
+        vm.prank(lateVoter);
+        uint256 weight = governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
+
+        assertEq(weight, 420_000e18);
+        assertEq(governance.getProposalById(proposalId).proposal.votesFor, 420_000e18);
+        assertEq(governance.proposalVotingPower(proposalId), 1_420_000e18);
+        assertEq(uint256(governance.getProposalState(proposalId)), uint256(ProposalStatus.Active));
+    }
+
+    function test_VotingPower_StaleEpochAtPropose_RejectsExitedProposer() public {
+        governance.setParams(100_000e18, 1);
+        vm.warp(staking.epochEnd() + 1);
+        vm.prank(voter);
+        staking.undelegate(410_000e18);
+
+        vm.prank(voter);
+        vm.expectRevert(abi.encodeWithSignature("GovLowVotingPower(uint256,uint256)", 0, 100_000e18));
+        governance.propose(_action(), "exited proposer");
+
+        assertEq(governance.proposalCount(), 0);
+        assertEq(staking.globalCurrent(), 1_000_000e18);
+    }
+
+    function test_VotingPower_StaleEpochAtPropose_NewProposerCountsPostRollWeight() public {
+        governance.setParams(100_000e18, 1);
+        address lateProposer = makeAddr("lateProposer");
+        vm.warp(staking.epochEnd() + 1);
+        vm.prank(lateProposer);
+        staking.delegate(420_000e18);
+
+        vm.prank(lateProposer);
+        uint256 proposalId = governance.propose(_action(), "new proposer");
+
+        assertEq(proposalId, 1);
+        assertEq(
+            staking.getOwnerStakeByStatus(lateProposer, IStructs.StakeStatus.DELEGATED).currentEpochBalance,
+            420_000e18
+        );
+        assertEq(staking.globalCurrent(), 1_420_000e18);
+    }
+
+    function test_EpochBoundary_ProposeAtEpochEnd_Rolls_VoteOnlyAfterStart() public {
+        vm.warp(staking.epochEnd());
+        vm.prank(voter);
+        uint256 proposalId = governance.propose(_action(), "exact proposal boundary");
+        uint256 start = governance.getProposalById(proposalId).proposal.startBlockOrTime;
+
+        assertEq(start, block.timestamp + 7 days);
+        assertEq(staking.epochEnd(), start);
+        assertEq(uint256(governance.getProposalState(proposalId)), uint256(ProposalStatus.Pending));
+
+        vm.warp(start);
+        vm.prank(voter);
+        _expectUnexpectedProposalState(proposalId, IGovernor.ProposalState.Pending);
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
+        assertEq(governance.proposalVotingPower(proposalId), 0);
+        assertEq(staking.epochEnd(), start);
+
+        vm.warp(start + 1);
+        vm.prank(voter);
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
+        assertEq(governance.getProposalById(proposalId).proposal.votesFor, 410_000e18);
+        assertEq(governance.proposalVotingPower(proposalId), 1_000_000e18);
+        assertEq(staking.epochEnd(), block.timestamp + 7 days);
+    }
+
+    function test_EpochBoundary_LastVoteAtEndAllowed_LaterVoteRejectedWithoutRoll() public {
+        vm.prank(voter);
+        uint256 proposalId = governance.propose(_action(), "exact voting boundary");
+        IGovernanceState.Proposal memory proposal = governance.getProposalById(proposalId).proposal;
+
+        vm.warp(proposal.startBlockOrTime + 1);
+        vm.prank(voter);
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
+        assertEq(staking.epochEnd(), proposal.endBlockOrTime + 2);
+
+        vm.warp(proposal.endBlockOrTime);
+        vm.prank(whale);
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.Against));
+        assertEq(uint256(governance.getProposalState(proposalId)), uint256(ProposalStatus.Active));
+        assertEq(governance.getProposalById(proposalId).proposal.votesAgainst, 590_000e18);
+
+        vm.warp(proposal.endBlockOrTime + 2);
+        assertEq(uint256(governance.getProposalState(proposalId)), uint256(ProposalStatus.Defeated));
+        vm.prank(whale);
+        _expectUnexpectedProposalState(proposalId, IGovernor.ProposalState.Defeated);
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.Against));
+        assertEq(staking.epochEnd(), proposal.endBlockOrTime + 2);
+        assertEq(governance.proposalVotingPower(proposalId), 1_000_000e18);
+    }
+
+    function test_EpochBoundary_StaleUnrolledAfterWindowEnd_RejectsFirstVoteWithoutSnapshot() public {
+        vm.prank(voter);
+        uint256 proposalId = governance.propose(_action(), "late first vote");
+        IGovernanceState.Proposal memory proposal = governance.getProposalById(proposalId).proposal;
+
+        vm.warp(proposal.endBlockOrTime + 2);
+        vm.prank(voter);
+        _expectUnexpectedProposalState(proposalId, IGovernor.ProposalState.Defeated);
+        governance.castVote(proposalId, uint8(IGovernanceVoting.VoteType.For));
+
+        assertEq(governance.getProposalById(proposalId).proposal.votesFor, 0);
+        assertEq(governance.proposalVotingPower(proposalId), 0);
+        assertEq(staking.globalCurrent(), 1_000_000e18);
+        assertEq(staking.epochEnd(), proposal.startBlockOrTime);
     }
 }

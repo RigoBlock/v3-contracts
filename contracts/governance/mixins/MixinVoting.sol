@@ -96,11 +96,6 @@ abstract contract MixinVoting is MixinState, ReentrancyGuardTransient {
         string memory description
     ) internal nonReentrant returns (uint256 proposalId) {
         uint256 length = actions.length;
-        uint256 proposalThreshold = _governanceParameters().proposalThreshold;
-        require(
-            _getVotingPower(msg.sender) >= proposalThreshold,
-            GovLowVotingPower(_getVotingPower(msg.sender), proposalThreshold)
-        );
         require(length > 0, GovNoActions());
         require(length <= PROPOSAL_MAX_OPERATIONS, GovTooManyActions(length, PROPOSAL_MAX_OPERATIONS));
 
@@ -109,6 +104,10 @@ abstract contract MixinVoting is MixinState, ReentrancyGuardTransient {
         uint256 startBlockOrTime;
         uint256 endBlockOrTime;
         (actions, startBlockOrTime, endBlockOrTime) = IGovernanceStrategy(strategy).beforePropose(actions);
+
+        uint256 proposalThreshold = _governanceParameters().proposalThreshold;
+        uint256 proposerVotingPower = _getVotingPower(msg.sender);
+        require(proposerVotingPower >= proposalThreshold, GovLowVotingPower(proposerVotingPower, proposalThreshold));
 
         // proposals start from id = 1
         _proposalCount().value++;
@@ -170,6 +169,22 @@ abstract contract MixinVoting is MixinState, ReentrancyGuardTransient {
         );
     }
 
+    function _castVote(
+        uint256 proposalId,
+        address account,
+        uint8 support,
+        string memory reason,
+        bytes memory params
+    ) internal override nonReentrant returns (uint256) {
+        _validateStateBitmap(proposalId, _encodeStateBitmap(IGovernor.ProposalState.Active));
+        ProposalExtraData memory extraData = _proposalExtraData().proposalExtraDataById[proposalId];
+        uint256 totalVotingPower = IGovernanceStrategy(_governanceParameters().strategy).beforeVote(extraData);
+        if (extraData.votingPower == 0) {
+            _proposalExtraData().proposalExtraDataById[proposalId].votingPower = SafeCast.toUint128(totalVotingPower);
+        }
+        return super._castVote(proposalId, account, support, reason, params);
+    }
+
     /// @dev Rigoblock vote counting on native storage; the OZ VoteCast events are emitted by
     ///      `Governor._castVote`.
     function _countVote(
@@ -178,19 +193,12 @@ abstract contract MixinVoting is MixinState, ReentrancyGuardTransient {
         uint8 support,
         uint256 votingPower,
         bytes memory
-    ) internal override nonReentrant returns (uint256) {
+    ) internal override returns (uint256) {
         IGovernanceVoting.VoteType voteType = _toVoteType(support);
         require(votingPower > 0, GovNoVotes(voter));
         IGovernanceState.Proposal storage proposal = _proposal().proposalById[proposalId];
         IGovernanceState.Receipt memory receipt = _receipt().userReceiptByProposal[proposalId][voter];
         require(!receipt.hasVoted, GovAlreadyVoted(proposalId, voter));
-
-        // the hook return is stored as the voting-power snapshot on the first vote only
-        ProposalExtraData memory extraData = _proposalExtraData().proposalExtraDataById[proposalId];
-        uint256 totalVotingPower = IGovernanceStrategy(_governanceParameters().strategy).beforeVote(extraData);
-        if (extraData.votingPower == 0) {
-            _proposalExtraData().proposalExtraDataById[proposalId].votingPower = SafeCast.toUint128(totalVotingPower);
-        }
 
         if (voteType == IGovernanceVoting.VoteType.For) {
             proposal.votesFor += votingPower;

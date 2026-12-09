@@ -19,21 +19,20 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
 2. **Match them to Chainlink USD aggregators**
 
    ```bash
-   node scripts/gmx/find_fallback_feeds.js <markets-config-file> <feeds-json-file>
+   node scripts/gmx/fetch_chainlink_feeds.js
+   node scripts/gmx/find_fallback_feeds.js <feeds-json-file>
    ```
 
-   - `markets-config-file`: local copy of the GMX markets config
-     (`lib/gmx-synthetics/config/markets.ts`).
-   - `feeds-json-file`: local Chainlink feeds list for Arbitrum
-     (`scripts/gmx/feeds-arbitrum-mainnet.json`).
+   `fetch_chainlink_feeds.js` downloads the current official Chainlink Arbitrum
+   registry into `scripts/gmx/feeds-arbitrum-mainnet.json`. The matcher resolves
+   GMX's current `tokens.ts` format, including synthetic index-token addresses,
+   and produces `scripts/gmx/gmx_fallback_feeds.json`.
 
-   Produces `scripts/gmx/gmx_fallback_feeds.json`.
-
-   **Merging:** if `gmx_fallback_feeds.json` already exists, newly discovered
-   entries are merged in and any previously-mapped entry that is still missing
-   a GMX price feed is preserved. This prevents accidental data loss when a
-   token is temporarily discoverable through a different path or when you add
-   manual mappings.
+   **Merging and pruning:** newly discovered entries are merged with existing
+   mappings only while GMX cannot price them. Mappings are pruned when GMX's
+   provider now has a price, when a feed proxy has no Arbitrum code, or when the
+   index token is the zero address. Every selected proxy is checked on-chain
+   before it can reach the generated registry.
 
 3. **Compute GMX multipliers**
 
@@ -84,18 +83,18 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
    Production deployments use 200 optimizer runs. Always check sizes with:
 
    ```bash
-   FOUNDRY_OPTIMIZER_RUNS=200 forge build --sizes
+   SOLIDITY_SETTINGS='{"optimizer":{"enabled":true,"runs":200}}' npx hardhat compile
+   npx hardhat codesize --skipcompile true
    ```
 
    The default Foundry profile (`optimizer_runs = 1_000_000` in `foundry.toml`)
-   reports smaller contracts, so it is misleading for deployability checks.
+   reports different bytecode sizes, so it must not be used for deployability checks.
 
 ## Notes
 
-- The lookup is a **batched address-nibble grouping**. Entries are split by the
-  first hex digit of the token address (`uint160(token) >> 156`) and then
-  compared directly inside each bucket. This is gas-efficient and compact enough
-  to deploy at 200 optimizer runs.
+- The lookup is a **direct token-to-packed-feed mapping**. The
+  `GMX_FALLBACK_LOOKUP_START` / `GMX_FALLBACK_LOOKUP_END` markers are required by
+  the generator to replace only the lookup body; keep them in the contract.
 - `getFallbackPriceFeed` returns a packed `Feed` (`uint168`);
   callers decode it as `address(feed) << 8 | exponent`, where `multiplier = 10 ** exponent`.
   The token address is the caller's input, so it is not copied back out.
@@ -115,27 +114,36 @@ synthetic index tokens that have a Data Stream feed but no on-chain `priceFeed`.
   bound, which exceeds the largest guarded feed heartbeat of 24h to absorb
   publication jitter on ordinary heartbeat rounds). This
   is the guard against a wrong multiplier ever reaching the contract again.
-- **Pinned fork block.** The fork test uses `Constants.ARB_BLOCK`
+- **Pinned fork block.** The fork test uses `Constants.ARB_GMX_BLOCK`
   (`contracts/test/ForkBlocks.sol`), not the latest block: CI caches fork
   state keyed by the `ForkBlocks.sol` hash, so chain data is populated once
   when the block is bumped, not on every run. Bump the block deliberately and
-  re-run the Arbitrum fork suites (`AGmxV2ForkTest` in
-  `test/extensions/AGmxV2Fork.t.sol`, `GmxLitPoolFork`, `AUniswapRouterFork`,
-  `NavViewStressedParityFork`). The test fails loudly, with a "bump
-  `ForkBlocks.ARB_BLOCK`" hint, when a mapped token's feed or GMX multiplier
+  re-run the GMX fork suites (`AGmxV2ForkTest` in
+  `test/extensions/AGmxV2Fork.t.sol` and `GmxLitPoolFork`). The test fails loudly, with a "bump
+  `ForkBlocks.ARB_GMX_BLOCK`" hint, when a mapped token's feed or GMX multiplier
   did not exist at the pinned block — i.e. the token was listed after it.
   Regular block bumps also clear dead mappings: the freshness assertion fails
   at the new block for any feed that has gone stale (market delisted /
   Chainlink paused), prompting removal of the dead entry.
+- **Provider feed removal.** `test_RemovedFallbackTokens_AreProviderPriced` in
+  `test/extensions/GmxLitPoolFork.t.sol` checks that every token pruned from the
+  fallback registry still has a non-zero GMX provider price at the pinned block.
+  Re-run it whenever the fork pin is bumped: a failure identifies a pruned token
+  whose GMX feed has since disappeared and whose fallback entry must be restored.
+  This detects removals during fork-pin maintenance, not continuously between bumps.
 - The function lives in `contracts/protocol/types/GmxFallback.sol`
   and is imported by both `GmxLib` (NAV calculations) and `GmxAdapterLib`
   (adapter order validation), so the fallback data is shared without forcing
   adapter-only helpers into the NAV code path.
-- When the list grows, the generate script re-balances the buckets automatically.
-  Adding many new tokens may eventually require moving the registry to an
+- Adding many new tokens may eventually require moving the registry to an
   external module; the current design is intended to fit the release set.
+- **Missing means unreadable by Rigoblock, not unpriced by GMX.** GMX primarily executes many
+  markets with signed Chainlink Data Stream reports. Discovery only checks GMX's on-chain
+  Chainlink provider, which Rigoblock can read during NAV. Data Stream-only markets are rejected
+  by `AGmxV2.createOrder` unless a validated fallback entry exists, because NAV otherwise could
+  not value their PnL. The fallback registry is not a list of all GMX markets.
 - **Bug bounty scope.** The mapping is generated and verified against chain state at
-  the pinned `Constants.ARB_BLOCK`. Mapping changes that result solely from bumping the
+  the pinned `Constants.ARB_GMX_BLOCK`. Mapping changes that result solely from bumping the
   pinned block (stale Chainlink Data Streams, GMX deprecating synthetic tokens) are
   informative maintenance and out of scope of the bug bounty program; wrong
   multipliers/feeds relative to on-chain GMX config at the pinned block are in scope.

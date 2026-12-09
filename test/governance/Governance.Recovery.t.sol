@@ -338,7 +338,7 @@ contract GovernanceRecoveryTest is Test {
         assertEq(governance.governanceParameters().params.strategy, address(receiverStrategy));
 
         // local governance is fail-closed after the switch
-        vm.expectRevert(abi.encodeWithSelector(MixinVoting.GovLowVotingPower.selector, 0, PROPOSAL_THRESHOLD));
+        vm.expectRevert(IWormholeReceiverStrategy.GovLocalGovernanceDisabled.selector);
         governance.propose(actions, "post-switch local proposal");
 
         // cross-chain receiving is unaffected by the switch

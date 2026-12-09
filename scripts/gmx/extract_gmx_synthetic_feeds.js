@@ -1,14 +1,14 @@
-const fs = require("fs");
-const { ethers } = require("ethers");
+import fs from "fs";
+import { ethers } from "ethers";
 
 function hashData(dataTypes, dataValues) {
-  const bytes = ethers.utils.defaultAbiCoder.encode(dataTypes, dataValues);
-  return ethers.utils.keccak256(ethers.utils.arrayify(bytes));
+  const bytes = ethers.AbiCoder.defaultAbiCoder().encode(dataTypes, dataValues);
+  return ethers.keccak256(ethers.getBytes(bytes));
 }
 
 function getSyntheticTokenAddress(chainId, tokenSymbol) {
   const hash = hashData(["uint256", "string"], [chainId, tokenSymbol]);
-  return ethers.utils.getAddress("0x" + hash.slice(-40));
+  return ethers.getAddress("0x" + hash.slice(-40));
 }
 
 const configText = fs.readFileSync(

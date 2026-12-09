@@ -232,11 +232,11 @@ Cost: one additional SLOAD (~2100 gas cold) per agent call. Worth considering ag
 ```
 Pool Operator (cold wallet, owner)
     └── grants delegation: agentAddress => execute.selector (Uniswap)
-    └── grants delegation: agentAddress => createIncreaseOrder.selector (GMX)
+    └── grants delegation: agentAddress => createOrder.selector (GMX)
 
 AI Agent (hot wallet = agentAddress)
     ├── calls pool.execute(commands, inputs, deadline)  → delegatecall ✓
-    ├── calls pool.createIncreaseOrder(params)          → delegatecall ✓
+    ├── calls pool.createOrder(params)          → delegatecall ✓
     └── calls pool.setOwner(attacker)                  → PoolCallerIsNotOwner() ✗
 ```
 

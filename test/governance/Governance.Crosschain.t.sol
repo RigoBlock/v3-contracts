@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 
 import {WormholeReceiverStrategy} from "../../contracts/governance/strategies/WormholeReceiverStrategy.sol";
-import {MixinVoting} from "../../contracts/governance/mixins/MixinVoting.sol";
+import {IWormholeReceiverStrategy} from "../../contracts/governance/strategies/interfaces/IWormholeReceiverStrategy.sol";
 import {CrossChainPayload, ProposalStatus, ProposedAction} from "../../contracts/governance/types/GovernanceTypes.sol";
 import {IGovernanceCrosschain} from "../../contracts/governance/interfaces/governance/IGovernanceCrosschain.sol";
 import {IGovernanceState} from "../../contracts/governance/interfaces/governance/IGovernanceState.sol";
@@ -745,10 +745,8 @@ contract GovernanceCrosschainTest is Test {
 
         ProposedAction[] memory actions = new ProposedAction[](1);
         actions[0] = _buildIncrementAction();
-        // the voting-power gate fires before the strategy hook: getVotingPower returns 0 on a
-        // receiver chain, so proposal creation is fail-closed either way. The harness leaves the
-        // proposal threshold uninitialized (uint256.max).
-        vm.expectRevert(abi.encodeWithSelector(MixinVoting.GovLowVotingPower.selector, 0, type(uint256).max));
+        // the strategy hook rejects local proposals before the voting-power gate
+        vm.expectRevert(IWormholeReceiverStrategy.GovLocalGovernanceDisabled.selector);
         governance.propose(actions, "receiver local proposal");
 
         _mockParseAndVerify(_buildVaa(_encodePayload(_buildIncrementAction()), 0));

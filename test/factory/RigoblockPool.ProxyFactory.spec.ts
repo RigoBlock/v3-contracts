@@ -1,6 +1,14 @@
 import { expect } from "chai";
 import { network } from "hardhat";
-import { encodeBytes32String, ZeroAddress, type EventLog } from "ethers";
+import {
+  AbiCoder,
+  encodeBytes32String,
+  getCreate2Address,
+  keccak256,
+  ZeroAddress,
+  type EventLog,
+} from "ethers";
+import { readArtifact } from "../../rocketh/artifacts";
 import { connect, getFixedGasSigners } from "../shared/helper";
 import { createFixture } from "../utils/fixtures";
 import { deployContract } from "../utils/utils";
@@ -239,9 +247,6 @@ describe("ProxyFactory", async () => {
 
     it("should revert when base token is not a contract", async () => {
       const { factory, user1 } = await setupTests();
-      const source =
-        "contract RogueToken { function decimals() external pure returns (uint8) { return 5; } }";
-      const rogueToken = await deployContract(user1 as any, source);
       await expect(
         factory.createPool("testpool", "TEST", user1.address),
       ).to.be.revertedWith("POOL_INITIALIZATION_FAILED_ERROR");
@@ -297,6 +302,27 @@ describe("ProxyFactory", async () => {
       // ethers v6 returns empty revert data for calls to unrecognized selectors on contracts without fallback
       const { ethers } = await network.getOrCreate();
       await expect(factory.setRegistry(factoryAddress)).to.revert(ethers);
+    });
+  });
+
+  describe("canonical pool proxy metadata @skip-on-coverage", async () => {
+    it("reproduces the Lighter tester pool CREATE2 address", async function () {
+      if (process.env.COVERAGE) this.skip();
+      const artifact = await readArtifact("RigoblockPoolProxy");
+      const salt = keccak256(
+        AbiCoder.defaultAbiCoder().encode(
+          ["string", "address"],
+          ["Lighter Test", "0x080f08076e8EAdC66006C3CbFEd28a34918A1fA6"],
+        ),
+      );
+      const poolAddress = getCreate2Address(
+        "0x8DE8895ddD702d9a216E640966A98e08c9228f24",
+        salt,
+        keccak256(artifact.bytecode),
+      );
+      expect(poolAddress).to.equal(
+        "0xDfd37B9CB3Fe398cff586e4eC94D4471e52ACF46",
+      );
     });
   });
 });

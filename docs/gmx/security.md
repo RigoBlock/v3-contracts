@@ -15,7 +15,7 @@ The GMX adapter runs via `delegatecall` in the pool's context. The pool is a mul
 
 ### Pool Owner Only
 
-All order operations (`createIncreaseOrder`, `createDecreaseOrder`, `cancelOrder`, `updateOrder`, `claimFundingFees`, `claimCollateral`) are restricted to the pool owner by `MixinFallback`.
+All order operations (`createOrder`, `cancelOrder`, `updateOrder`, `claimFundingFees`, `claimCollateral`) are restricted to the pool owner by `MixinFallback`.
 
 There is **no** `onlyPoolOwner` modifier inside the adapter. The protection is in the pool's `MixinFallback.fallback()`, which routes adapter calls based on caller identity:
 
@@ -57,7 +57,7 @@ All GMX-related storage writes happen through either `AGmxV2` (owner-only adapte
   - `params.addresses.initialCollateralToken` from the order struct (validated by GMX as a market token at execution time, and the market's `indexToken` must be priced before the order is accepted)
   - `pnlToken` derived from `GmxAdapterLib.getPnlToken(market, isLong)`, which reads the real GMX `Market.Props`
   - tokens passed by the pool owner to `claimFundingFees` / `claimCollateral` (owner-provided arrays)
-- `_trackToken` rejects `address(0)` and `StorageLib.activeTokensSet().addUnique` rejects any token that does not have a price feed, so a non-token address cannot be registered for NAV.
+- `_trackToken(address(0))` runs at every order admission and execution-fee top-up. GMX can refund unused execution fees as native ETH regardless of the collateral or PnL token, and keeper-created liquidation/ADL orders can also unwrap WETH payouts. Other tokens still require a pool price feed through `StorageLib.activeTokensSet().addUnique`.
 - `_trackMarket(market)` stores only market addresses coming from the order struct or from GMX callback event data.
 - The 32-position limit in `GmxAdapterLib.assertPositionLimitNotReached` bounds the number of distinct position keys.
 
@@ -85,10 +85,10 @@ if (executionFee > _MAX_EXECUTION_FEE) revert ExecutionFeeExceedsMax();
 
 ### Position Count Limit
 
-Unbounded positions would make GMX Reader calls prohibitively expensive in the NAV loop. The adapter enforces a **32 unique-position cap** at `createIncreaseOrder` time via `GmxAdapterLib.assertPositionLimitNotReached`:
+Unbounded positions would make GMX Reader calls prohibitively expensive in the NAV loop. The adapter enforces a **32 unique-position cap** at `createOrder` time via `GmxAdapterLib.assertPositionLimitNotReached`:
 
 ```solidity
-// GmxAdapterLib.assertPositionLimitNotReached (called from createIncreaseOrder only)
+// GmxAdapterLib.assertPositionLimitNotReached (called from createOrder only)
 //
 // If a matching position already exists (same market + collateralToken + isLong),
 // this is an increase — no new slot is consumed, the check is skipped.
@@ -135,7 +135,7 @@ This limit does **not** apply to keeper-triggered liquidation or ADL callbacks. 
 Because decrease-order execution fees are now counted, a pending decrease no longer creates a temporary NAV gap for the fee portion.
 
 **Pending-order race condition (acknowledged, not fixed):**  
-`createIncreaseOrder` checks the count of _executed_ positions at call time. Multiple `createIncreaseOrder` calls before any keeper execution can in theory queue more than 32 orders. However:
+`createOrder` checks the count of _executed_ positions at call time. Multiple `createOrder` calls before any keeper execution can in theory queue more than 32 orders. However:
 
 1. Each call transfers real collateral from the pool (the pool owner is spending pool funds).
 2. Once executed, all resulting positions are unconditionally included in NAV via the unbounded read.
@@ -184,14 +184,14 @@ The adapter does not add extra delay; it passes the call through directly. Front
 
 ### 2. claimCollateral Reverts on Zero Claimable
 
-The deployed GMX `ExchangeRouter` (at `0x7dE39FF2e232A2203196788d37e234cF8F1b83f1` since the v2.2c rotation of ~Sep 15-16 2026) has an arithmetic underflow panic when `claimableAmount = 0`. Callers must verify collateral is available before calling `claimCollateral`. The adapter does not add a pre-flight check because:
+The deployed GMX `ExchangeRouter` has historically had an arithmetic underflow panic when `claimableAmount = 0`. Callers must verify collateral is available before calling `claimCollateral`. The adapter does not add a pre-flight check because:
 
 - On-chain read cost would be wasted if claimable > 0 (the common path)
 - The revert from ExchangeRouter is sufficient to surface the condition
 
 ### 3. MarketIncrease Orders Are Not Updatable
 
-`updateOrder` only works for limit-type orders (`LimitIncrease`, `LimitDecrease`, `StopLossDecrease`). Calling it on `MarketIncrease` or `MarketDecrease` reverts with:
+For orders created by this adapter, `updateOrder` only works for `LimitDecrease` and `StopLossDecrease`. Calling it on `MarketIncrease` or `MarketDecrease` reverts with:
 
 ```
 OrderNotUpdatable(uint256 orderType)
@@ -249,7 +249,9 @@ Returning stale Chainlink prices is intentionally accepted rather than zeroing P
 
 The `EGmxCallback` extension automatically tracks price-impact rebate collateral and accrued funding fees on fully-closed markets, so both value classes are reflected in NAV as soon as the relevant GMX execution events occur. The pool owner still calls `claimCollateral` / `claimFundingFees` to recover the assets, but NAV accounting no longer depends on those manual claims.
 
-**Reader/oracle failures** are handled with graceful fallbacks (`try/catch` on Reader calls; zero-price guard in `_computeGmxNetCollateral`; collateral-only fallback if `getAccountPositionInfoList` reverts). Reverting every NAV-sensitive operation during a dependency outage would be a worse outcome, so the design accepts temporarily less accurate pricing rather than a full protocol halt. All GMX ABI types are imported from the pinned `lib/gmx-synthetics` submodule, so the decoder cannot silently drift from the deployed contracts as long as the address constants in `GmxConstants.sol` are bumped in lockstep with the submodule pin.
+**Unvested rebate valuation and late reductions.** Ordinary zero-factor, zero-reduction rebates contribute their remaining raw value during the vesting delay. This is intentionally optimistic: GMX's config keeper can apply a reduction at any time, including during the delay, and a burn before such a reduction can realize value that subsequently disappears. The next NAV computation after a configuration change uses the current factor/reduction-adjusted amount. A fixed haircut would be arbitrary, while zeroing unvested rebates would restore the original understatement and mint/dilution window. Operators should monitor GMX's factor and reduction configuration events.
+
+**Reader/oracle failures** are handled with graceful fallbacks (`try/catch` on Reader calls; zero-price guard in `_computeGmxNetCollateral`; collateral-only balances if `getAccountPositionInfoList` reverts). Collateral-only is an approximation, not a claim that the index token is worthless. Mint, burn, purge, and NAV updates remain available: there is no GMX-specific NAV lock or pool-level DoS when a feed fails. Changed v2.2.1 ABI types are imported from the pinned `2026-10-23-deployments` submodule.
 
 ---
 
@@ -294,7 +296,7 @@ The following findings were raised by an audit-agent review of `GmxLib.sol`.
 
 - **Severity:** Low
 - **Contract:** `contracts/protocol/libraries/GmxAdapterLib.sol`
-- **Description:** `assertPositionLimitNotReached` counts only executed positions via `getAccountPositions`. A pool owner could issue many `MarketIncrease` / `LimitIncrease` orders before keepers execute them; once executed, the pool could hold more than 32 positions.
+- **Description:** `assertPositionLimitNotReached` counts only executed positions via `getAccountPositions`. A pool owner could issue many `MarketIncrease` orders before keepers execute them; once executed, the pool could hold more than 32 positions.
 - **Status:** Acknowledged / not fixed.
 - **Rationale:** The 32-position cap is a gas heuristic, not a security invariant. Only the pool owner can create orders, and each order transfers real collateral from the pool. NAV accounting already reads positions and orders unboundedly (`type(uint256).max`), so no value becomes invisible if the cap is exceeded. The operational risk is bounded by owner-controlled collateral and execution fees.
 
@@ -305,14 +307,19 @@ The following findings were raised by an audit-agent review of `GmxLib.sol`.
 - **Description:** `GmxClaimableHelpers.getClaimableCollateralAmount` computes `block.timestamp - info.timeKey * CLAIMABLE_COLLATERAL_TIME_DIVISOR`. If GMX governance increases the divisor after a `timeKey` is recorded, the product can exceed `block.timestamp` and cause a panic underflow, reverting NAV queries.
 - **Status:** Fixed.
 - **Fix:** The subtraction is now saturated at zero (`block.timestamp > maturityTime ? ... : 0`), so an increased divisor is treated as "not yet vested" instead of reverting. The full claimable-collateral math still mirrors GMX's own `claimCollateral` logic for the vested case.
+- **Residual risk:** an increased divisor also postpones maturity, so the ordinary unvested branch can retain the remaining raw rebate in NAV beyond its original schedule. The immediately claimable amount remains zero during that postponement. This is an external-configuration timing risk; operators should monitor divisor changes alongside factor and reduction updates.
 
-### 5. Collateral-only fallback can overstate NAV during oracle/reader failures
+### 5. Collateral-only fallback approximates NAV during oracle/reader failures
 
-- **Severity:** Info
+- **Severity:** Low / accepted design trade-off.
 - **Contracts:** `contracts/protocol/libraries/GmxLib.sol`, `contracts/protocol/types/GmxFallback.sol`
-- **Description:** If `getAccountPositionInfoList` reverts or the collateral token price is zero, `_computeGmxNetCollateral` and `_fetchPositionInfos` fall back to the raw `collateralAmount`, ignoring negative PnL, price impact, and fees.
-- **Status:** Acknowledged / by design.
-- **Rationale:** This fallback is intentionally conservative: it reports the highest plausible on-chain collateral rather than zero or a reverted NAV. Reverting all NAV-dependent operations (deposits, withdrawals, NAV updates) during a transient oracle or Reader outage would be a worse outcome than a temporary, bounded overstatement. The fallback is documented in `docs/gmx/nav-accounting.md`. The silent-misfire vector that motivated this patch — hand-copied ABI drift between the decoder and the deployed contracts — is eliminated because all GMX ABI types are now imported directly from the pinned `lib/gmx-synthetics` submodule; the constants in `GmxConstants.sol` must be bumped in lockstep with the submodule pin.
+- **Description:** If `getAccountPositionInfoList` reverts or a required price is zero, unrealized PnL, price impact, and fees cannot be computed. The integration ignores those components and reports collateral only. This can overstate or underestimate true NAV for as long as the failure persists; there is no fixed recovery-time bound.
+- **Status:** Accepted and explicitly documented; pool operations are not blocked.
+- **Rationale:** A broken feed means current PnL is unknown, not that the position is worthless or that its collateral has disappeared. Collateral-only is an availability-preserving reference value, **not a universally conservative valuation**: it overstates a deeply losing position and understates a deeply profitable one. Zeroing collateral would reverse, not eliminate, the error and could let minters acquire shares at an understated NAV while burners are underpaid. Marking the whole pool unhealthy would let one failed third-party feed block mint, burn, and NAV updates for every holder. Expected triggers include a reverting GMX provider, an unmapped fallback feed, a fallback answer older than the 26-hour bound, or a Reader failure. Negative or zero net positions report a one-wei sentinel only when no funding balance keeps the app active; no uncertain liability is added. The v2.2.1 ABI is imported from the pinned `2026-10-23-deployments` submodule.
+
+### 6. External report dispositions and expected behavior
+
+- **Dead-feed valuation (low, documented behavior):** a fork can demonstrate that collateral-only overstates a particular losing position, but it does not demonstrate inevitable economic loss; mint/burn activity or settlement is required for a holder to realize a loss. The approximation also understates profitable positions, so excluding collateral is not a symmetric fix. Admission being closed for new increases does not make the valuation error temporary or justify a pool-wide lock. The implementation recomputes actual PnL if the feed recovers; until then, the limitation persists and is accepted as described above. Reports restating this behavior, including permanent-feed-failure scenarios, are not new High-severity vulnerabilities. Assessments must use realistic value at risk and distinguish an accounting discrepancy from a demonstrated attack.
 
 ## Audit Notes
 

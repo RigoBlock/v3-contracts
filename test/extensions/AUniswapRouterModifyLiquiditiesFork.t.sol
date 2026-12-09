@@ -26,8 +26,10 @@ import {IEApps} from "../../contracts/protocol/extensions/adapters/interfaces/IE
 import {IEOracle} from "../../contracts/protocol/extensions/adapters/interfaces/IEOracle.sol";
 import {EnumerableSet} from "../../contracts/protocol/libraries/EnumerableSet.sol";
 import {StorageLib} from "../../contracts/protocol/libraries/StorageLib.sol";
+import {ReentrancyGuardTransient} from "../../contracts/protocol/libraries/ReentrancyGuardTransient.sol";
 
 import {Actions} from "@uniswap/v4-periphery/src/libraries/Actions.sol";
+import {ActionConstants} from "@uniswap/v4-periphery/src/libraries/ActionConstants.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {BeforeSwapDelta} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
@@ -41,6 +43,7 @@ import {IPositionManager} from "@uniswap/v4-periphery/src/interfaces/IPositionMa
 import {IAllowanceTransfer} from "permit2/src/interfaces/IAllowanceTransfer.sol";
 
 import {DeploymentParams, Extensions, EAppsParams} from "../../contracts/protocol/types/DeploymentParams.sol";
+import {NetAssetsValue} from "../../contracts/protocol/types/NavComponents.sol";
 
 /// @dev Test-local error used to assert raw custom-error propagation from the posm call.
 interface IPosmCustomError {
@@ -77,7 +80,7 @@ contract DeltaHook is IHooks {
         BalanceDelta,
         BalanceDelta,
         bytes calldata
-    ) external pure returns (bytes4, BalanceDelta) {
+    ) external virtual returns (bytes4, BalanceDelta) {
         return (IHooks.afterAddLiquidity.selector, BalanceDelta.wrap(0));
     }
 
@@ -126,6 +129,39 @@ contract DeltaHook is IHooks {
 
     function afterDonate(address, PoolKey calldata, uint256, uint256, bytes calldata) external pure returns (bytes4) {
         return IHooks.afterDonate.selector;
+    }
+}
+
+contract ReentrantHook is DeltaHook {
+    address private immutable pool;
+    bool private immutable callExecute;
+    bool public reentrancyBlocked;
+
+    constructor(address pool_, bool callExecute_) {
+        pool = pool_;
+        callExecute = callExecute_;
+    }
+
+    function afterAddLiquidity(
+        address,
+        PoolKey calldata,
+        ModifyLiquidityParams calldata,
+        BalanceDelta,
+        BalanceDelta,
+        bytes calldata
+    ) external override returns (bytes4, BalanceDelta) {
+        if (callExecute) {
+            try IAUniswapRouter(pool).execute("", new bytes[](0)) {} catch (bytes memory reason) {
+                reentrancyBlocked = bytes4(reason) == ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
+            }
+        } else {
+            try IAUniswapRouter(pool).modifyLiquidities(abi.encode("", new bytes[](0)), block.timestamp) {} catch (
+                bytes memory reason
+            ) {
+                reentrancyBlocked = bytes4(reason) == ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
+            }
+        }
+        return (IHooks.afterAddLiquidity.selector, BalanceDelta.wrap(0));
     }
 }
 
@@ -462,6 +498,68 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         IAUniswapRouter(pool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
     }
 
+    /// @notice A hook attempting to reenter modifyLiquidities is rejected by the shared transient
+    ///         guard. The hook catches the revert so the outer mint can complete normally.
+    function test_ModifyLiquidities_ReentrantHookCall_Blocked() public {
+        address hook = _mineReentrantHook(false);
+        vm.prank(poolOwner);
+        ISmartPoolOwnerActions(pool).setOwner(hook);
+        poolOwner = hook;
+        PoolKey memory hookPoolKey = PoolKey({
+            currency0: Currency.wrap(WETH),
+            currency1: Currency.wrap(USDC),
+            fee: 0,
+            tickSpacing: 60,
+            hooks: IHooks(hook)
+        });
+        IPositionManager(POSM).initializePool(hookPoolKey, SQRT_PRICE_WETH_USDC);
+
+        bytes memory unlockData = _encodeMintAndSettlePair(
+            hookPoolKey,
+            TICK_LOWER,
+            TICK_UPPER,
+            1e13,
+            type(uint128).max,
+            pool
+        );
+        vm.prank(poolOwner);
+        IAUniswapRouter(pool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
+
+        assertTrue(ReentrantHook(hook).reentrancyBlocked(), "reentrant call must hit the guard");
+        assertEq(IEApps(pool).getUniV4TokenIds().length, 1, "outer mint must complete");
+    }
+
+    /// @notice A hook attempting to reenter the distinct execute entry point hits the same
+    ///         transient guard, proving cross-function reentrancy protection.
+    function test_Execute_ReentrantHookCall_Blocked() public {
+        address hook = _mineReentrantHook(true);
+        vm.prank(poolOwner);
+        ISmartPoolOwnerActions(pool).setOwner(hook);
+        poolOwner = hook;
+        PoolKey memory hookPoolKey = PoolKey({
+            currency0: Currency.wrap(WETH),
+            currency1: Currency.wrap(USDC),
+            fee: 0,
+            tickSpacing: 60,
+            hooks: IHooks(hook)
+        });
+        IPositionManager(POSM).initializePool(hookPoolKey, SQRT_PRICE_WETH_USDC);
+
+        bytes memory unlockData = _encodeMintAndSettlePair(
+            hookPoolKey,
+            TICK_LOWER,
+            TICK_UPPER,
+            1e13,
+            type(uint128).max,
+            pool
+        );
+        vm.prank(poolOwner);
+        IAUniswapRouter(pool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
+
+        assertTrue(ReentrantHook(hook).reentrancyBlocked(), "reentrant execute must hit the guard");
+        assertEq(IEApps(pool).getUniV4TokenIds().length, 1, "outer mint must complete");
+    }
+
     /// @notice Ports the adapter-level PositionOwner check of "should not be able to increase
     ///         liquidity of non-owned position": a position minted through the adapter is tracked,
     ///         then ONLY its tracking entry is erased. The real posm increase succeeds (the pool
@@ -557,6 +655,36 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         vm.prank(poolOwner);
         vm.expectRevert(IAUniswapRouter.PositionDoesNotExist.selector);
         IAUniswapRouter(ethPool).modifyLiquidities(abi.encode(actions, params), block.timestamp + 1 hours);
+    }
+
+    /// @notice A mint with ADDRESS_THIS as owner would send the NFT to Posm itself: the pool
+    ///         could never manage it (onlyIfApproved) while NAV would count its value. The
+    ///         post-call ownerOf assertion reverts the whole call, so the mint is rolled back.
+    function test_ModifyLiquidities_Mint_OwnerAddressThis_Reverts() public {
+        address ethPool = _createEthPool();
+        PoolKey memory poolKey = _ethWethPoolKey();
+        _ensureEthWethPool();
+
+        deal(ethPool, 1 ether);
+        deal(WETH, ethPool, 1 ether);
+
+        uint256 expectedTokenId = IPositionManager(POSM).nextTokenId();
+
+        bytes memory unlockData = _encodeMintAndSettlePair(
+            poolKey,
+            TICK_LOWER,
+            TICK_UPPER,
+            1e13,
+            uint128(0.01 ether),
+            ActionConstants.ADDRESS_THIS
+        );
+
+        vm.prank(poolOwner);
+        vm.expectRevert(abi.encodeWithSelector(IAUniswapRouter.PositionNotPoolOwned.selector, expectedTokenId));
+        IAUniswapRouter(ethPool).modifyLiquidities(unlockData, block.timestamp + 1 hours);
+
+        assertEq(IPositionManager(POSM).nextTokenId(), expectedTokenId, "mint must be rolled back");
+        assertEq(IEApps(ethPool).getUniV4TokenIds().length, 0, "no position must be tracked");
     }
 
     /// @notice Ports "should increase liquidity".
@@ -679,22 +807,16 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         assertEq(remainingIds[1], firstTokenId + 1, "second remaining id must be the middle one");
     }
 
-    /// @notice Ports "position should be included in nav calculations". The TS test asserted a
-    ///         specific NAV-inflated unitary value produced by a mock posm that credited the
-    ///         position without pulling tokens; here the fork-native equivalent is asserted: the
-    ///         mint is NAV-neutral (tokens move from wallet into the position at the same oracle
-    ///         valuation), and simulating the mock's "funds returned without burn" — tokens back
-    ///         in the wallet while the position is still held — inflates NAV per share by
-    ///         approximately the position value share, proving positions are counted in NAV.
+    /// @notice Ports "position should be included in nav calculations" using exact accounting:
+    ///         the NAV delta must equal the TWAP-valued position minus the tokens pulled from the
+    ///         wallet. Returning those wallet funds without burning the position must add their
+    ///         value again. Neither assertion depends on spot/TWAP proximity.
     function test_ModifyLiquidities_PositionIncludedInNavCalculations() public {
         _ensureWethUsdcPool();
 
-        // Rigoblock values only active tokens, so the free-dealt USDC wallet balance counts in
-        // NAV only after a mint activates USDC; the baseline is taken after this first mint,
-        // exactly like the post-mint value of the measured mint below
+        // Activate USDC and establish a baseline that already includes an LP position.
         _mintWethUsdcPosition(TICK_LOWER, TICK_UPPER, 1e12);
-
-        uint256 unitaryValueBefore = _navNeutralBaseline();
+        NetAssetsValue memory navBefore = ISmartPoolActions(pool).updateUnitaryValue();
         uint256 totalSupply = ISmartPoolState(pool).totalSupply();
 
         uint256 wethBalanceBefore = IERC20(WETH).balanceOf(pool);
@@ -713,53 +835,55 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         assertEq(activeTokens.length, 1, "USDC must be activated by the position");
         assertEq(activeTokens[0], USDC, "the activated token must be USDC");
 
-        // the mint moves tokens from the wallet into the position; both sides are valued by the
-        // oracle, but the position's underlying amounts are set by the UniV4 pool spot price while
-        // EOracle values them at the BackGeoOracle TWAP, so NAV per share drifts by the TWAP/spot
-        // divergence at the pinned fork block (~0.05% of NAV per share at ARB_BLOCK). The bound
-        // below is 0.1% of NAV per share (unitaryValueBefore / 1000), twice the observed
-        // divergence, leaving headroom for block-pin drift without hiding real regressions.
-        uint256 unitaryValueAfterMint = _navNeutralBaseline();
-        assertApproxEqAbs(
-            unitaryValueAfterMint,
-            unitaryValueBefore,
-            unitaryValueBefore / 1000, // 0.1% of NAV per share: TWAP/spot divergence bound
-            "NAV per share must be neutral across the mint"
-        );
-
-        // simulate the mock's funds-returned-without-burn: the wallet regains the pulled tokens
-        // while the position is still held
-        deal(WETH, pool, wethBalanceBefore);
-        deal(USDC, pool, usdcBalanceBefore);
-
-        ISmartPoolActions(pool).updateUnitaryValue();
-        uint256 unitaryValueAfterDuplication = ISmartPoolState(pool).getPoolTokens().unitaryValue;
-
-        // expected inflation: the measured position's underlying amounts valued at the same
-        // oracle cross price EApps uses, converted to base token
-        int24 twapWeth = IEOracle(pool).getTwap(WETH);
-        int24 twapUsdc = IEOracle(pool).getTwap(USDC);
-        uint160 crossPrice = TickMath.getSqrtPriceAtTick(twapUsdc - twapWeth);
         (uint256 positionWeth, uint256 positionUsdc) = LiquidityAmounts.getAmountsForLiquidity(
-            crossPrice,
+            TickMath.getSqrtPriceAtTick(IEOracle(pool).getTwap(USDC) - IEOracle(pool).getTwap(WETH)),
             TickMath.getSqrtPriceAtTick(TICK_LOWER),
             TickMath.getSqrtPriceAtTick(TICK_UPPER),
             1e13
         );
-        uint256 positionValue = positionWeth +
-            uint256(IEOracle(pool).convertTokenAmount(USDC, int256(positionUsdc), WETH));
-        uint256 expectedIncrease = (positionValue * 1e18) / totalSupply;
 
+        NetAssetsValue memory navAfterMint = ISmartPoolActions(pool).updateUnitaryValue();
+        int256 expectedNetTotalValue = int256(navBefore.netTotalValue) +
+            int256(positionWeth) -
+            int256(pulledWeth) +
+            IEOracle(pool).convertTokenAmount(USDC, int256(positionUsdc) - int256(pulledUsdc), WETH);
+        assertGt(expectedNetTotalValue, 0, "expected NAV must remain positive");
+        assertApproxEqAbs(
+            navAfterMint.netTotalValue,
+            uint256(expectedNetTotalValue),
+            2,
+            "NAV must equal the prior NAV plus position value minus pulled wallet value"
+        );
+        assertEq(
+            navAfterMint.unitaryValue,
+            (navAfterMint.netTotalValue * 1e18) / totalSupply,
+            "NAV per share must derive exactly from net total value"
+        );
+
+        // Simulate the mock's funds-returned-without-burn: the wallet regains the pulled tokens
+        // while the position is still held.
+        deal(WETH, pool, wethBalanceBefore);
+        deal(USDC, pool, usdcBalanceBefore);
+
+        NetAssetsValue memory navAfterDuplication = ISmartPoolActions(pool).updateUnitaryValue();
+        int256 expectedDuplicatedNetTotalValue = int256(navAfterMint.netTotalValue) +
+            int256(pulledWeth) +
+            IEOracle(pool).convertTokenAmount(USDC, int256(pulledUsdc), WETH);
         assertGt(
-            unitaryValueAfterDuplication,
-            unitaryValueAfterMint,
+            navAfterDuplication.unitaryValue,
+            navAfterMint.unitaryValue,
             "double-counted position must inflate NAV per share"
         );
-        assertApproxEqRel(
-            unitaryValueAfterDuplication,
-            unitaryValueAfterMint + expectedIncrease,
-            0.02e18,
-            "NAV must increase by approximately the position value share"
+        assertApproxEqAbs(
+            navAfterDuplication.netTotalValue,
+            uint256(expectedDuplicatedNetTotalValue),
+            2,
+            "NAV must increase by exactly the restored wallet value"
+        );
+        assertEq(
+            navAfterDuplication.unitaryValue,
+            (navAfterDuplication.netTotalValue * 1e18) / totalSupply,
+            "duplicated NAV per share must derive exactly from net total value"
         );
 
         assertEq(IEApps(pool).getUniV4TokenIds()[1], tokenId, "tracked tokenId must match");
@@ -1091,18 +1215,32 @@ contract AUniswapRouterModifyLiquiditiesForkTest is Test {
         hook = address(new DeltaHook{salt: bytes32(salt)}());
     }
 
+    function _mineReentrantHook(bool callExecute) private returns (address hook) {
+        uint160 requiredFlags = Hooks.AFTER_ADD_LIQUIDITY_FLAG;
+        uint160 excludedFlags = Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG |
+            Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG |
+            Hooks.AFTER_ADD_LIQUIDITY_RETURNS_DELTA_FLAG |
+            Hooks.AFTER_REMOVE_LIQUIDITY_RETURNS_DELTA_FLAG;
+        bytes32 initCodeHash = keccak256(
+            abi.encodePacked(type(ReentrantHook).creationCode, abi.encode(pool, callExecute))
+        );
+        uint256 salt;
+        while (true) {
+            hook = vm.computeCreate2Address(bytes32(salt), initCodeHash, address(this));
+            uint160 flags = uint160(hook);
+            if (flags & requiredFlags == requiredFlags && flags & excludedFlags == 0) {
+                break;
+            }
+            salt++;
+        }
+        hook = address(new ReentrantHook{salt: bytes32(salt)}(pool, callExecute));
+    }
+
     function _encodeCloseCurrency(address currency) private pure returns (bytes memory) {
         bytes memory actions = abi.encodePacked(uint8(Actions.CLOSE_CURRENCY));
         bytes[] memory params = new bytes[](1);
         params[0] = abi.encode(currency);
         return abi.encode(actions, params);
-    }
-
-    /// @dev Recomputes and returns the stored unitary value, so the baseline includes the LP
-    ///      position and the free-dealt USDC exactly like the post-mint value does.
-    function _navNeutralBaseline() private returns (uint256 unitaryValue) {
-        ISmartPoolActions(pool).updateUnitaryValue();
-        unitaryValue = ISmartPoolState(pool).getPoolTokens().unitaryValue;
     }
 
     function _logMintGas(address ethPool, string memory label) private returns (uint256 gasUsed) {
