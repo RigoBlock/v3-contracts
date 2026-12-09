@@ -448,10 +448,10 @@
     rfdc "^1.3.1"
     undici "^6.16.1"
 
-"@nomicfoundation/hardhat-utils@^5.0.0", "@nomicfoundation/hardhat-utils@^5.1.1", "@nomicfoundation/hardhat-utils@^5.2.0":
-  version "5.2.0"
-  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-utils/-/hardhat-utils-5.2.0.tgz#8573780446d3f666873f794c7605a73efee88455"
-  integrity sha512-wxKp41UoY2B807XdE4GLGRE1YBU+fYrfLth8AyMCkNa31S9WW46ChZmhYPpwa6vWZSKirjnLa9wOXY2q5SmO2Q==
+"@nomicfoundation/hardhat-utils@^5.0.0", "@nomicfoundation/hardhat-utils@^5.1.1", "@nomicfoundation/hardhat-utils@^5.2.0", "@nomicfoundation/hardhat-utils@^5.3.0":
+  version "5.3.0"
+  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-utils/-/hardhat-utils-5.3.0.tgz#29d9954c32220a4ca238fdbc1f16bba3ae70c8f9"
+  integrity sha512-FBnklEGRjyGIBcXzgai4q7H6SdkMlMJenMPM1iJATa0mU2gGL/kton0qnJyJ3elXCUY2OMT+cVZbelbNTjOYKg==
   dependencies:
     "@streamparser/json-node" "^0.0.26"
     env-paths "^4.0.0"
@@ -660,12 +660,32 @@
     named-logs "^0.4.1"
     viem "^2.55.13"
 
-"@rocketh/deploy@0.22.5":
-  version "0.22.5"
-  resolved "https://registry.yarnpkg.com/@rocketh/deploy/-/deploy-0.22.5.tgz#2b383f8abf94ed17d1ee392c0713eec075324c2f"
-  integrity sha512-cSs7kAKrfJ/ycmF3GNmyrvpk4rK82Laiq+IfcA/cYp/89BISvJA7w15CdaxU59nF1sttE6NEy345z+VN6V2vag==
+"@rocketh/core@0.28.0":
+  version "0.28.0"
+  resolved "https://registry.yarnpkg.com/@rocketh/core/-/core-0.28.0.tgz#85f18767f60a16f278b3ed25bca7cd2372eb1e2a"
+  integrity sha512-DiGI2NHBEpIJr1K8KgRmGe2LwrpWyLWj4paxpIFnASB4p9KViaSHo5a4mme7NwuLIaxiGTGCvcirJnIqYFj/Aw==
   dependencies:
-    "@rocketh/core" "0.26.1"
+    abitype "^1.3.0"
+    eip-1193 "^0.7.1"
+    named-logs "^0.4.1"
+    viem "^2.55.13"
+
+"@rocketh/core@0.30.0":
+  version "0.30.0"
+  resolved "https://registry.yarnpkg.com/@rocketh/core/-/core-0.30.0.tgz#cf1cdcb67cfd9b138a869d5cc3c2fb5f305c528b"
+  integrity sha512-TKpWRWjdpR2KL3HDk/Q5cBNv2Mvw3QVfa48GsnpUNiHyB9d6/4P4N1HwrDnV47gAVBc5qhLct6OYqmT/tS/iBw==
+  dependencies:
+    abitype "^1.3.0"
+    eip-1193 "^0.7.1"
+    named-logs "^0.4.1"
+    viem "^2.55.13"
+
+"@rocketh/deploy@0.22.9":
+  version "0.22.9"
+  resolved "https://registry.yarnpkg.com/@rocketh/deploy/-/deploy-0.22.9.tgz#226b895f25f0e65964b786a74c41da48c3f0ce76"
+  integrity sha512-j54tZm7G1MeN/pWy0oLVwqpafaL1BdsNoUDdQAt+sBFOC5F8Qti3kuj9AJl/eF82CViWLWM/TZXiBBl1zgQh1g==
+  dependencies:
+    "@rocketh/core" "0.30.0"
     abitype "^1.3.0"
     eip-1193 "^0.7.1"
     named-logs "^0.4.1"
@@ -688,24 +708,24 @@
     tsx "^4.23.12"
     viem "^2.55.13"
 
-"@rocketh/read-execute@0.23.1":
-  version "0.23.1"
-  resolved "https://registry.yarnpkg.com/@rocketh/read-execute/-/read-execute-0.23.1.tgz#0813ed48b27dd99d16fd302d05659012b7fd05b3"
-  integrity sha512-3PGg1R38hCkSLbMIFpaocgxaJX1QSwiopFUuAu7agfLGVtMwB9tExupKt7+uKftDThnHf2EnSxIZsCfUhKG2jA==
+"@rocketh/read-execute@0.23.3":
+  version "0.23.3"
+  resolved "https://registry.yarnpkg.com/@rocketh/read-execute/-/read-execute-0.23.3.tgz#4b5a2bcb6769cc2b3d8d985b9c1b6a165b33a66d"
+  integrity sha512-e2xsgcU5iKuoM+4+vpmSbA8Gt5AxHquS1ZlKDBKmEkQUnwWcb3yqXLysdvN/gLBs28YdZ5JR4LtApdNLjwVpKg==
   dependencies:
-    "@rocketh/core" "0.26.1"
+    "@rocketh/core" "0.28.0"
     abitype "^1.3.0"
     eip-1193 "^0.7.1"
     named-logs "^0.4.1"
     viem "^2.55.13"
 
-"@rocketh/signer@0.20.4":
-  version "0.20.4"
-  resolved "https://registry.yarnpkg.com/@rocketh/signer/-/signer-0.20.4.tgz#9751ef343c0d9c455554e4b7b8fa4399a98ae769"
-  integrity sha512-7+T2f6Irl25uceex/H7DpbWIRDou0PUdAgeJE09odT8nlgwqNCco9AhWjusOLOk9Ijeko1SVogu8Wr2AMDrIFA==
+"@rocketh/signer@0.20.8":
+  version "0.20.8"
+  resolved "https://registry.yarnpkg.com/@rocketh/signer/-/signer-0.20.8.tgz#ce83dadb2c323a0633e4e8b325415b12ede2e52f"
+  integrity sha512-8wRqgCDDgTuR1VfJtpV0yp2X5LkOD2SORp9LKcV5Z8B8IilTZJNUcPT6idE3BCA0OWoklN346luXGqtdUzKv/w==
   dependencies:
     "@eip-1193/signer" "^0.4.0"
-    "@rocketh/core" "0.26.1"
+    "@rocketh/core" "0.30.0"
     eip-1193 "^0.7.1"
 
 "@rtsao/scc@^1.1.0":
@@ -2693,13 +2713,13 @@ hardhat-deploy@^2.0.26:
     zod "^3.25.76"
 
 hardhat@^3.16.0:
-  version "3.23.0"
-  resolved "https://registry.yarnpkg.com/hardhat/-/hardhat-3.23.0.tgz#5b162b3518a36d27c8ae15fbffc47b76585e389b"
-  integrity sha512-FLPA4+G1y4WV+rbe7gGMegoiI33XDyew0lQ00Ax7Xg0ogMkJ8MHLw4yh24jH8F4ihQ0RRly5q4rgy9S2xfxcIg==
+  version "3.24.0"
+  resolved "https://registry.yarnpkg.com/hardhat/-/hardhat-3.24.0.tgz#004f0de5f9e94921446ad463fcd1167ef2bece01"
+  integrity sha512-LWzNK/llsppoawepTvqeT8rrcFhpRhR0cTK3xfnEptKOiqansj1tCG//k80qx9F2WhTKCI6cLOaQtSdbZ7lvwQ==
   dependencies:
     "@nomicfoundation/edr" "0.26.0"
     "@nomicfoundation/hardhat-errors" "^3.1.3"
-    "@nomicfoundation/hardhat-utils" "^5.2.0"
+    "@nomicfoundation/hardhat-utils" "^5.3.0"
     "@nomicfoundation/hardhat-vendored" "^3.0.4"
     "@nomicfoundation/hardhat-zod-utils" "^3.0.9"
     "@nomicfoundation/solidity-analyzer" "^0.1.1"
@@ -3875,9 +3895,9 @@ prettier@^2.8.3:
   integrity sha512-tdN8qQGvNjw4CHbY+XXk0JgCXn9QiF21a55rBe5LJAU+kDyC4WQn4+awm2Xfk2lQMk5fKup9XgzTZtGkjBdP9Q==
 
 prettier@^3.8.1:
-  version "3.10.1"
-  resolved "https://registry.yarnpkg.com/prettier/-/prettier-3.10.1.tgz#00b1c1872f9650ec22093d5bdafdca0fe6760f77"
-  integrity sha512-70vp3ZUYoPlFbF9uiTdXHUUCGEIp7d4+6p+8DYbkm2jP7x/3i/paXVF6dopSI3zd/CEitrZN1rc4i85xWmmXlg==
+  version "3.10.2"
+  resolved "https://registry.yarnpkg.com/prettier/-/prettier-3.10.2.tgz#b5cecbafb490b54f749723ca735ee3407a5834c9"
+  integrity sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==
 
 progress@^2.0.0:
   version "2.0.3"
