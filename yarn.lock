@@ -660,16 +660,6 @@
     named-logs "^0.4.1"
     viem "^2.55.13"
 
-"@rocketh/core@0.28.0":
-  version "0.28.0"
-  resolved "https://registry.yarnpkg.com/@rocketh/core/-/core-0.28.0.tgz#85f18767f60a16f278b3ed25bca7cd2372eb1e2a"
-  integrity sha512-DiGI2NHBEpIJr1K8KgRmGe2LwrpWyLWj4paxpIFnASB4p9KViaSHo5a4mme7NwuLIaxiGTGCvcirJnIqYFj/Aw==
-  dependencies:
-    abitype "^1.3.0"
-    eip-1193 "^0.7.1"
-    named-logs "^0.4.1"
-    viem "^2.55.13"
-
 "@rocketh/core@0.30.0":
   version "0.30.0"
   resolved "https://registry.yarnpkg.com/@rocketh/core/-/core-0.30.0.tgz#cf1cdcb67cfd9b138a869d5cc3c2fb5f305c528b"
@@ -708,12 +698,12 @@
     tsx "^4.23.12"
     viem "^2.55.13"
 
-"@rocketh/read-execute@0.23.3":
-  version "0.23.3"
-  resolved "https://registry.yarnpkg.com/@rocketh/read-execute/-/read-execute-0.23.3.tgz#4b5a2bcb6769cc2b3d8d985b9c1b6a165b33a66d"
-  integrity sha512-e2xsgcU5iKuoM+4+vpmSbA8Gt5AxHquS1ZlKDBKmEkQUnwWcb3yqXLysdvN/gLBs28YdZ5JR4LtApdNLjwVpKg==
+"@rocketh/read-execute@0.23.5":
+  version "0.23.5"
+  resolved "https://registry.yarnpkg.com/@rocketh/read-execute/-/read-execute-0.23.5.tgz#9976b34d507806bc1c06e40d8db75ac23aa9308a"
+  integrity sha512-7O9Nm+4oJrcER561GnHuwi/AC95m0XIAC7Ng+zBeXwPSwL9ld+ektNE6R6fAyM2zGQbQXNKXpdIWeNN8cYcoFg==
   dependencies:
-    "@rocketh/core" "0.28.0"
+    "@rocketh/core" "0.30.0"
     abitype "^1.3.0"
     eip-1193 "^0.7.1"
     named-logs "^0.4.1"

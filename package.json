@@ -90,7 +90,7 @@
     "@nomicfoundation/hardhat-verify": "^3.1.0",
     "@rocketh/deploy": "0.22.9",
     "@rocketh/node": "^0.22.5",
-    "@rocketh/read-execute": "0.23.3",
+    "@rocketh/read-execute": "0.23.5",
     "@rocketh/signer": "0.20.8",
     "@safe-global/safe-singleton-factory": "^2.0.0",
     "@solarity/hardhat-markup": "^2.0.0",
