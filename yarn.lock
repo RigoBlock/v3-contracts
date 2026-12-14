@@ -4300,10 +4300,10 @@ slice-ansi@^4.0.0:
     astral-regex "^2.0.0"
     is-fullwidth-code-point "^3.0.0"
 
-solc@0.8.39:
-  version "0.8.39"
-  resolved "https://registry.yarnpkg.com/solc/-/solc-0.8.39.tgz#56400b9bc78b4fb02baf68fa6dc3e04fe0d26d35"
-  integrity sha512-DZgQzDMLd0U+DhaIi9o+W1Kb1GxySJgQRVRHMhbSzfQ5sp6a8sA8ePiAc9ZbgzUxGclUJtjFGcuiGF5X0pt4YA==
+solc@0.9.0:
+  version "0.9.0"
+  resolved "https://registry.yarnpkg.com/solc/-/solc-0.9.0.tgz#0707a8d20760f58d2bf8864e6f42bbc889eedc21"
+  integrity sha512-4rpj1xL4sORxnQcnuf5A73niG/BNGXRbsDlDi/2EV2hgVVJUMFoHBFHwLppn1NHdPSZSFWgR4tPd4SmuKODjTA==
   dependencies:
     command-exists "^1.2.8"
     commander "^8.1.0"
