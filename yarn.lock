@@ -364,12 +364,12 @@
     "@nomicfoundation/edr-linux-x64-musl" "0.26.0"
     "@nomicfoundation/edr-win32-x64-msvc" "0.26.0"
 
-"@nomicfoundation/hardhat-errors@^3.0.13", "@nomicfoundation/hardhat-errors@^3.0.15", "@nomicfoundation/hardhat-errors@^3.0.16", "@nomicfoundation/hardhat-errors@^3.1.0", "@nomicfoundation/hardhat-errors@^3.1.3":
-  version "3.1.3"
-  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-errors/-/hardhat-errors-3.1.3.tgz#808ee68e369ef7121cd039d41690f3a777c992de"
-  integrity sha512-3zch0aPvGIb2PvQS/9DgfBd/oXRwRAt4YaGKe+N4dEuxjsJp2L+3o2rroenEqUIH/4pUmCy48C8umATytbGfew==
+"@nomicfoundation/hardhat-errors@^3.0.13", "@nomicfoundation/hardhat-errors@^3.0.15", "@nomicfoundation/hardhat-errors@^3.0.16", "@nomicfoundation/hardhat-errors@^3.1.0", "@nomicfoundation/hardhat-errors@^3.1.3", "@nomicfoundation/hardhat-errors@^3.2.0":
+  version "3.3.0"
+  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-errors/-/hardhat-errors-3.3.0.tgz#404b8173143326d82a649bc206b05f34bda82312"
+  integrity sha512-PLPpqPUOL8D0RbRmB4I0NUdZxqKZkB5V/td6LCBY7oxCqIwIk/Zh5q3QfMTRaeb7Z2ZmVTxMVNRR6fLhvWQuoA==
   dependencies:
-    "@nomicfoundation/hardhat-utils" "^5.0.0"
+    "@nomicfoundation/hardhat-utils" "^5.4.0"
 
 "@nomicfoundation/hardhat-ethers-chai-matchers@^3.0.11":
   version "3.0.14"
@@ -468,12 +468,12 @@
   integrity sha512-RO8Otj1FvRvxJmXzkxh1vTwK/+cqSVPYLqY6RrWkmzHEEcxnAwAFsBYdW7xyTEyW/pVbSSNd2gs3aoGdGZaoNA==
 
 "@nomicfoundation/hardhat-verify@^3.1.0":
-  version "3.1.5"
-  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-verify/-/hardhat-verify-3.1.5.tgz#9e789ce183e9c83477fa5390f18170178f9094c1"
-  integrity sha512-3f/nRR8cVrdiqv6VcD1p0o4Fm8UAHMF2N5t9NSf0FMXC8RSKU+iHGD6+HF6pVtGvzZ7ysHFKzm8/rS7nYHKeKw==
+  version "3.1.6"
+  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-verify/-/hardhat-verify-3.1.6.tgz#2f26f4f5698e1a6eafc00116c7ddc3419417b14b"
+  integrity sha512-ZAyCpQikFytNG8fxQboZ4exwjNuLH1C5rcLy/bT465Kt1JF8h0KO5JorXWy/SLSDP9/wxdGDZgjbtNlQO3/AGQ==
   dependencies:
-    "@nomicfoundation/hardhat-errors" "^3.1.0"
-    "@nomicfoundation/hardhat-utils" "^5.1.1"
+    "@nomicfoundation/hardhat-errors" "^3.2.0"
+    "@nomicfoundation/hardhat-utils" "^5.4.0"
     "@nomicfoundation/hardhat-zod-utils" "^3.0.5"
     cbor2 "^2.0.0"
     zod "^3.23.8"
@@ -4300,10 +4300,10 @@ slice-ansi@^4.0.0:
     astral-regex "^2.0.0"
     is-fullwidth-code-point "^3.0.0"
 
-solc@0.8.39:
-  version "0.8.39"
-  resolved "https://registry.yarnpkg.com/solc/-/solc-0.8.39.tgz#56400b9bc78b4fb02baf68fa6dc3e04fe0d26d35"
-  integrity sha512-DZgQzDMLd0U+DhaIi9o+W1Kb1GxySJgQRVRHMhbSzfQ5sp6a8sA8ePiAc9ZbgzUxGclUJtjFGcuiGF5X0pt4YA==
+solc@0.9.0:
+  version "0.9.0"
+  resolved "https://registry.yarnpkg.com/solc/-/solc-0.9.0.tgz#0707a8d20760f58d2bf8864e6f42bbc889eedc21"
+  integrity sha512-4rpj1xL4sORxnQcnuf5A73niG/BNGXRbsDlDi/2EV2hgVVJUMFoHBFHwLppn1NHdPSZSFWgR4tPd4SmuKODjTA==
   dependencies:
     command-exists "^1.2.8"
     commander "^8.1.0"
