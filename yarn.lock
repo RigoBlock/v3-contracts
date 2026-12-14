@@ -372,11 +372,11 @@
     "@nomicfoundation/hardhat-utils" "^5.0.0"
 
 "@nomicfoundation/hardhat-ethers-chai-matchers@^3.0.11":
-  version "3.0.13"
-  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-ethers-chai-matchers/-/hardhat-ethers-chai-matchers-3.0.13.tgz#97b085c7cd4de9aa8142aadf2d5f4de2095a247b"
-  integrity sha512-1YS8M0dByQX6rKbEZj7m1N+zbPaIRw1FiurYPzJDBkTDFTUN+iywkG9S9GctxBQMJrhZLWkAcnJ4bkN45fHRJA==
+  version "3.0.14"
+  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-ethers-chai-matchers/-/hardhat-ethers-chai-matchers-3.0.14.tgz#5d92857f3e941e0740c9f28bdf72876a6b5ad6f3"
+  integrity sha512-skvMsKD2DB2QQf3GvHxF5/U9OM1Az29k2t0q5qrj/pOBotO+ZN5kEq6R2giuXb1bryXhqfdtwpeUyHQNk67ygA==
   dependencies:
-    "@nomicfoundation/hardhat-utils" "^5.0.0"
+    "@nomicfoundation/hardhat-utils" "^5.4.0"
     "@types/chai-as-promised" "^8.0.1"
     chai-as-promised "^8.0.0"
     deep-eql "^5.0.1"
@@ -448,10 +448,10 @@
     rfdc "^1.3.1"
     undici "^6.16.1"
 
-"@nomicfoundation/hardhat-utils@^5.0.0", "@nomicfoundation/hardhat-utils@^5.1.1", "@nomicfoundation/hardhat-utils@^5.2.0", "@nomicfoundation/hardhat-utils@^5.3.0":
-  version "5.3.0"
-  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-utils/-/hardhat-utils-5.3.0.tgz#29d9954c32220a4ca238fdbc1f16bba3ae70c8f9"
-  integrity sha512-FBnklEGRjyGIBcXzgai4q7H6SdkMlMJenMPM1iJATa0mU2gGL/kton0qnJyJ3elXCUY2OMT+cVZbelbNTjOYKg==
+"@nomicfoundation/hardhat-utils@^5.0.0", "@nomicfoundation/hardhat-utils@^5.1.1", "@nomicfoundation/hardhat-utils@^5.2.0", "@nomicfoundation/hardhat-utils@^5.3.0", "@nomicfoundation/hardhat-utils@^5.4.0":
+  version "5.4.0"
+  resolved "https://registry.yarnpkg.com/@nomicfoundation/hardhat-utils/-/hardhat-utils-5.4.0.tgz#3be51513ea5d017f6ce337fe3474ce38dfa53367"
+  integrity sha512-YdB0VbhQ21xqHXerrf6qUcwJx6OJZIFKHZMhJRYrxmR4QfqEaxwmcr1P94/7M31qxNsjDS8CiiXRjJU/lNJpgA==
   dependencies:
     "@streamparser/json-node" "^0.0.26"
     env-paths "^4.0.0"
