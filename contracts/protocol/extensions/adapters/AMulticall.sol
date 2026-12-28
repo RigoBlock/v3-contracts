@@ -12,7 +12,7 @@ contract AMulticall is IAMulticall, IMinimumVersion {
     string private constant _REQUIRED_VERSION = "3.0.0";
 
     modifier checkDeadline(uint256 deadline) {
-        require(_blockTimestamp() <= deadline, MulticallDeadlinePast());
+        require(block.timestamp <= deadline, MulticallDeadlinePast());
         _;
     }
 
@@ -59,11 +59,5 @@ contract AMulticall is IAMulticall, IMinimumVersion {
     /// @inheritdoc IMinimumVersion
     function requiredVersion() external pure override returns (string memory) {
         return _REQUIRED_VERSION;
-    }
-
-    /// @dev Method that exists purely to be overridden for tests
-    /// @return The current block timestamp
-    function _blockTimestamp() internal view virtual returns (uint256) {
-        return block.timestamp;
     }
 }

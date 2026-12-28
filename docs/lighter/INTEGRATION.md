@@ -6,14 +6,15 @@ pattern. This document is written for peer review — including by the Lighter t
 assumption we could not verify against a running LighterEVM, since LighterEVM is a young
 implementation and its docs/repo state is explicitly "not production-ready".
 
-**Status (2026-11-30): devnet 1.3.0 (chain 19 529).** The integration targets the devnet 1.3.0
-bridged-USDC (`wUSDC`) deployment. The 1.2.0 READ_CORE layout is unchanged: market info carries
-`quoteMultiplier` + funding prefix sums, positions carry `lastFundingRatePrefixSum`, and selector
-`0x000A` exposes EVM order status. In-flight accounting is transaction-status driven with one
-transfer at a time and a request-to-landing lock. All 84 offline Lighter tests pass, the 10 fork
-tests pass at `LIGHTER_BLOCK = 580_000`, and the live format test verifies the new wUSDC address
-through `READ_CORE` selector `0x0004`. L1 gateway/call changes do not affect this EVM→Core-only
-integration; no code path handles the renumbered L1 error `21164`/`6001`.
+**Status: devnet 1.4.0 (chain 19 529).** The integration targets wUSDC at
+`0x53364C499376d259a9C4332255CBFaF3ea14d678`. `createOrder` no longer accepts `clientOrderIndex`;
+`cancelOrder` and selector `0x000A` use the original create request's `reqId`, and TWAP orders revert
+at the EVM entrypoint. The typed `CoreReader` interface covers the same 12 READ_CORE queries; it adds
+no on-chain withdrawal/refund delivery receipt. In-flight accounting therefore retains the existing
+specification: transaction-status-driven carry, one transfer at a time, a request-to-landing lock,
+and automatic clearing from the wallet-balance heuristic. The source-attribution residual and the
+cross-chain exemption are documented explicitly below. `VERSION` remains `4.5.0` and
+`extensionsMapSalt20` remains unchanged because this is a regenesis of the unreleased Lighter train.
 
 ## Scope
 
@@ -27,7 +28,7 @@ integration; no code path handles the renumbered L1 error `21164`/`6001`.
 - Out of scope: L1⇄EVM bridging via adapters, ETH collateral, outcome markets, Lagoon-style
   off-chain NAV.
 
-## Chain facts (devnet 1.3.0 state, wUSDC address verified live 2026-11-30)
+## Chain facts (devnet 1.4.0)
 
 | Property   | Value                                                                                     |
 | ---------- | ----------------------------------------------------------------------------------------- |
@@ -87,7 +88,7 @@ stable (see "Devnet vs stable addresses").
 | `0x6600…0001`                                | `EvmInteropManager`: user-facing token ops EVM⇄Core (since 1.2.0 a proxy to `0xc0d3c0d3…0001`) |
 | `0x6600…0009`                                | `EvmToCoreEntrypoint`: user-facing account/order writes (proxy to `0xc0d3c0d3…0009`)           |
 | `0x6600…000c`                                | Canonical WETH9 predeploy                                                                      |
-| `0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a` | Devnet bridged USDC (`wUSDC`), `assetIndex = 3` (changed by the 1.3.0 reset)                   |
+| `0x53364C499376d259a9C4332255CBFaF3ea14d678` | Devnet bridged USDC (`wUSDC`), `assetIndex = 3` (changed by the 1.4.0 reset)                   |
 
 READ_CORE calls are `abi.encodePacked(uint16 selector, args)` in **true packed form** (e.g. 23
 bytes for account info = 2-byte selector + 20-byte address + 1-byte bool; 32-byte-padded variants
@@ -99,6 +100,12 @@ outside the read window" error; past transactions remain traceable via their rec
 reads) — pre-1.1.0 only `latest` worked. READ_CORE is a _client-side_ precompile: it has no
 on-chain code (`eth_getCode` returns empty) and the node intercepts calls to it, which is why
 Foundry forks cannot execute it and the fork tests mock its return data.
+
+Devnet 1.4.0 announces a typed `CoreReader` (`ICoreReader`) Solidity interface for the same 12
+queries. It is a type-safety refactor opportunity only: the public documentation currently provides
+neither a deployed wrapper address nor the complete interface source, and the wrapped queries contain
+no delivery receipt. The integration should use the official ABI/source once published rather than
+inventing a second incompatible interface.
 
 **Return convention (devnet 1.1.0; docs and devnet agree).** Every read except tx status returns
 the documented `abi.encode(bool found, bytes data)` envelope: `found = false` with empty `data`
@@ -128,13 +135,13 @@ acceptedAmount)` for deposits, `abi.encode(uint64 orderIndex)` for createOrder,
 | `0x0001` | account info      | `address, bool` (packed, 23 B) | `(uint8 accountType, uint48 accountIndex, uint48 masterAccountIndex, address l1Address, address evmAddress, int128 collateralBaseAmount)` — shared USDC margin, 6-dec; **excludes isolated margin**                                                                                                                                                                                                                        |
 | `0x0002` | decimals          | `uint32 assetIndex`            | `uint8` decimals (USDC → 6)                                                                                                                                                                                                                                                                                                                                                                                                |
 | `0x0003` | L1 token          | `uint32 assetIndex`            | L1 token address                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `0x0004` | EVM token         | `uint32 assetIndex`            | EVM token address (USDC idx 3 → `0x1084…BE1a`)                                                                                                                                                                                                                                                                                                                                                                             |
+| `0x0004` | EVM token         | `uint32 assetIndex`            | EVM token address (USDC idx 3 → `0x5336…d678`)                                                                                                                                                                                                                                                                                                                                                                             |
 | `0x0005` | market info       | `uint16 marketId`              | **devnet 1.2.0 layout:** `(uint8 marketType, uint32 baseAssetId, uint32 quoteAssetId, uint32 takerFee, uint32 makerFee, uint64 minBaseAmount, uint64 minQuoteAmount, uint32 liquidationFee, uint64 indexPrice, uint64 markPrice, uint32 quoteMultiplier, int64 fundingRatePrefixSum, uint64 lastFundingRoundTimestamp)` — quoteMultiplier is 1..10000 for perps (verified live: 1 for all four devnet markets), 0 for spot |
 | `0x0006` | spot balance      | —                              | (unused; perps only)                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `0x0007` | position          | `address, bool, uint16` (25 B) | **devnet 1.2.0 layout:** `(int64 size, uint56 entryQuote, uint16 initialMarginFraction, uint64 totalOrderCount, uint64 totalPositionTiedOrderCount, uint8 marginMode /*0 cross, 1 iso*/, int128 allocatedMargin /*6-dec USDC since 1.1.0, was 12-dec*/, int64 lastFundingRatePrefixSum)` — the trailing `lastFundingRatePrefixSum` was added in 1.2.0                                                                      |
 | `0x0008` | L1 account index  | `address l1Address`            | (unused)                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `0x0009` | EVM account index | `address` (packed, 22 B)       | `uint48` Core account index for an EVM address                                                                                                                                                                                                                                                                                                                                                                             |
-| `0x000A` | EVM order status  | `uint64 orderIndex` (10 B)     | **devnet 1.2.0:** `(uint8 status, uint48 filledBaseAmount, uint48 amount, uint32 price, uint32 triggerPrice)`; status 0 in-progress, 1 pending, 2 open, 3 filled, 4 canceled. Not used by the integration (NAV reads positions, not orders)                                                                                                                                                                                |
+| `0x000A` | EVM order status  | `uint64 createReqId` (10 B)    | **devnet 1.4.0:** keyed by the original create request ID; `found = false` while pending, rejected, or unknown. `(uint8 status, uint48 filledBaseAmount, uint48 amount, uint32 price, uint32 triggerPrice)`; status 0 in-progress, 1 pending, 2 open, 3 filled, 4 canceled. Not used by the integration (NAV reads positions, not orders)                                                                                                                                                                                |
 
 Selector names, packed input lengths, envelope semantics and payload layouts were verified live
 on the 1.2.0 devnet (2026-11-16) by probing with padded/malformed calldata (the node responds
@@ -190,7 +197,7 @@ refunds. **Open question 4 for the Lighter team: refund retry policy.**
 
 ## Trading flow and tracked markets
 
-`createOrder(accountIndex, marketIndex, clientOrderIndex, orderType, timeInForce, orderExpiry,
+`createOrder(accountIndex, marketIndex, orderType, timeInForce, orderExpiry,
 amount, price, isAsk, reduceOnly, triggerPrice)` is forwarded verbatim to the Core entrypoint
 (adapter interface mirrors the predeploy signature per Rigoblock rule 21; the pool's own account
 index is substituted for the caller-supplied one).
@@ -274,10 +281,10 @@ flows**: the only way to trade a market through the pool is `createOrder`, which
 the NAV loop only iterates tracked markets. The residual risk vector is API-key trading
 (off-chain), which is why phase 1 excludes `changePubKey` — see [API_KEYS.md](API_KEYS.md).
 
-Core rejects unsupported order types asynchronously (TWAP, `orderType == 6`, fails with code
-`6514` on the reqId status — the adapter forwards it unchanged; the failure is surfaced via the
-status read like any other Core write). `cancelOrder` / `cancelAllOrders` are forwarded
-unchanged (no NAV tracking impact).
+Since devnet 1.4.0 the EVM entrypoint rejects TWAP orders (`orderType == 6`) immediately. Clients
+retain the `reqId` returned by `createOrder`; `cancelOrder(createReqId)` uses that ID directly and no
+longer accepts an account or order index. `cancelAllOrders` still uses the pool's resolved account
+index. None of the cancel paths affects NAV tracking.
 
 **App-active vs tracked-markets visibility.** `getLighterTrackedMarkets` reads pool storage
 unconditionally — it does not depend on the `LIGHTER_PERPS` application bit. So if the app bit
@@ -653,6 +660,21 @@ included — no wall-clock window), because the wallet-side movement is already 
 | ----------- | ----------------------------------------------------------- | ---------------------------- |
 | `0` pending | `+amount` — the pool wallet was debited, Core shows nothing | `0` — neither side has moved |
 
+**Why withdrawals lock.** Once a withdrawal succeeds, Core has debited collateral but the separate
+EVM delivery has not necessarily credited the wallet. NAV must carry the receivable until landing.
+Minting or burning during that transition would price shares across two asynchronous states, and an
+early clear would understate NAV by the full leg. The request-to-landing lock is the current
+specification's protection against that extraction. During status 0 the withdrawal needs no
+adjustment because neither side has moved; the lock still prevents permissioned wallet flows from
+polluting the request-time snapshot. Cross-chain flows are the explicit exemption described in R2.
+
+The operational sequence has three distinct observations: the EVM write returns `reqId`; a later EVM
+block's parent-Core snapshot exposes status; and a separate exogenous EVM transaction delivers the
+wallet credit. No callback or timer guarantees that all three have occurred. Devnet downtime simply
+leaves the record and mint/burn lock in place under the current specification. The next evaluation
+clears automatically once the wallet-balance heuristic observes landing; no owner transaction is
+required.
+
 The rules the accounting follows (violations of any of these are bugs, not trade-offs):
 
 - **R1 — one transfer at a time.** `recordAction` reverts `PendingRequest` while the previous
@@ -662,11 +684,12 @@ The rules the accounting follows (violations of any of these are bugs, not trade
   dropping the outstanding leg's carry). A leg that never lands (reverted delivery, never
   retried, funds lost per Lighter's docs) blocks further transfers until its wallet growth is
   observed or the operator resolves the pool state.
-- **R2 — the lock spans the whole transfer: from request to landing, both directions.** Pending
-  is valued exactly by formula, but mint/burn/donate/deposits are locked throughout: this is the
-  price of guaranteed exactness. With any permissioned flow able to move USDC during pending, a
-  request-time snapshot can be polluted (4.5.6 pinned at settle-observation instead, which
-  trapped pools on idle chains — see R5). Orders record no action and are never blocked.
+- **R2 — the mint/burn lock spans the whole transfer, but cross-chain flows are exempt.** Pending
+  is valued exactly by formula. Mint, burn, application purges, and further Lighter transfers lock
+  from request to landing. Incoming `donate` and outgoing `depositV3` remain available: their NAV
+  updates inherit the `updateUnitaryValue` exemption, while `Sync` uses stored NAV. Orders record no
+  action and are never blocked. This availability boundary is the existing specification; changing
+  it requires explicit approval.
 - **R3 — snapshot at request, exactly once.** `balanceSnapshot` is captured in
   `recordAction`. It provably predates the async leg: Core schedules the refund/delivery only
   after processing the request, so the record clears only when `wallet >= snapshot + outstanding`
@@ -702,29 +725,24 @@ observation; anyone can force one via `updateUnitaryValue`.
    outstanding leg amount. The carry is a receivable that still exists until the delivery lands,
    so the record then reports collateral-only and NAV is understated by exactly the leg until
    the delivery lands (regression test: `testExogenousInflowClearsSettledLeg_DocumentedRisk`).
-   Accepted residual on the devnet, for these reasons: every pool flow (mint, burn, donate,
-   deposits, further transfers) is locked during the lifecycle, so the trigger requires a raw
-   third-party transfer — a self-funded inflow is provably unprofitable, since the mint-time
-   extraction `M * O / (V - O + M)` is strictly less than the amount `O >= D` the attacker had
-   to send; the practical window lasts only until the delivery transaction lands (seconds by
-   design); and the only alternative bounds (wall-clock windows) would deem the lifecycle
-   complete during a Core outage with the delivery still pending. Revisit before mainnet funds
-   are at risk.
-3. **Pending and in-transit windows block mint/burn/donate/deposits** by design (R2); the lock
-   lifts automatically the moment the leg lands. Orders, transfers, and `updateUnitaryValue`
-   are never blocked.
+   The subsequent pool-level report proved a third-party-funded mint/burn extraction in that window;
+   the earlier self-funded-only profitability argument is therefore incomplete. The current
+   specification retains this residual pending an explicit specification decision. A sound automatic
+   fix needs request-attributed delivery evidence from Lighter; owner attestation would add a manual
+   availability dependency, and expanding the lock would change the cross-chain specification.
+3. **Pending and in-transit windows block mint/burn and new Lighter transfers** by design (R2);
+   the lock lifts automatically when the balance heuristic observes landing. Orders,
+   `updateUnitaryValue`, and cross-chain `donate`/`depositV3` remain available.
 
 **Settled (status 1 or 2) has an async EVM-side leg whose landing is not observable on-chain.**
 For a deposit, Core accepted `acceptedAmount` (visible in the collateral read) and refunds
 `amount − acceptedAmount` in a separate exogenous transaction; for a withdrawal, Core debited
 and a delivery transaction credits the pool wallet later. The pool's USDC wallet balance is
 the only available landing signal, and the settled-transfer lock is what makes it usable:
-**while a settled request is outstanding, mint/burn/donate/deposits are locked**
-(`assertNavUnlocked` in the `LIGHTER_PERPS` branch, exempt for the `updateUnitaryValue`
-self-call via the transient nav-lock-exempt flag — the Hyperliquid mechanism, status-driven).
-With every permissioned flow blocked, the only expected wallet movement is the async leg
-itself. The flow, evaluated on every NAV read (valuation runs first and clears opportunistically;
-the lock asserts after):
+**while a settled request is outstanding, mint/burn and new Lighter transfers are locked**
+(`assertNavUnlocked` in the `LIGHTER_PERPS` branch). Direct `updateUnitaryValue` and the cross-chain
+flows that route through it are exempt via the transient nav-lock-exempt flag. The flow, evaluated
+on every NAV read (valuation runs first and clears opportunistically; the lock asserts after):
 
 1. **First observation of the settled state pins the wallet baseline** (one balance snapshot).
 2. Until the wallet increases over the baseline by at least the outstanding leg amount, the leg
@@ -778,12 +796,11 @@ state provably locked while a leg is in transit.
 
 ### Cross-chain (Across) integration on LighterEVM
 
-The settled lock interacts with Across destination fills: a `donate`/`depositV3` fill that
-NAV-evaluates while a Lighter transfer is settled would revert, so fills must land after the
-async leg cleared (seconds) or the operator sequences them around Lighter transfers. Design
-constraint for the future AIntests-on-19529 work (already a pre-mainnet item below), not a
-soundness hole: fills are operator-driven and the locked state is owner-visible via
-`getLighterTrackedMarkets`.
+Cross-chain transfers are **allowed** during pending and settled-in-transit Lighter records.
+`ECrosschain.donate` calls `updateUnitaryValue`, which sets the transient NAV-lock exemption;
+`AIntents.depositV3` uses the same exemption for `Transfer`, and `Sync` uses stored NAV. This is the
+existing availability specification and must be preserved unless an explicit specification change is
+approved. Across is not currently deployed on the devnet.
 
 ## EVM differences relevant to the integration
 
@@ -830,7 +847,7 @@ No extension/adapter storage (Rigoblock hard rule).
 ## Deployment wiring
 
 - `VERSION` is `4.5.0` (`MixinConstants.sol`); `ALighter._REQUIRED_VERSION = "4.5.0"`;
-  `extensionsMapSalt20`. The 1.3.0 reset wiped every Lighter deployment, and the 4.5.1/4.5.2
+  `extensionsMapSalt20`. The 1.4.0 reset wiped every Lighter deployment, and the 4.5.1/4.5.2
   implementations were never deployed on any other chain, so the fresh multi-chain train reuses
   the unreleased 4.5.0/salt20 identity. Final shape:
   sequential per-status handling (`0`/`1`/`2`/unknown), one transfer at a time, the lock spanning
@@ -842,6 +859,20 @@ No extension/adapter storage (Rigoblock hard rule).
   version/salt pair: 4.5.0 / `extensionsMapSalt20`. (History: 4.6.1 = ENavView removal +
   per-chain EApps split + deterministic-read `LighterLib`; 4.6.2 = view/method removals;
   4.6.3 = NAV-loop purge redesign; 4.6.4 = EOracle TWAP rounding fix, issue #967.)
+- **Devnet 1.4.0 redeployed (2026-12-28).** wUSDC is
+  `0x53364C499376d259a9C4332255CBFaF3ea14d678`, verified by the live format test. Deployed:
+  ExtensionsMap `0x737aC77dC17684151983998c5c308baF96C1b67e`, SmartPool
+  `0xDe65fD0e8eD3CbdD1F24D351BC0C5Ea3bca15240`, EAppsLighter
+  `0xE20462B095cD7CCb98EfFd3af02ae06DABbACd5e`, ALighter
+  `0xD14472FDF17E2494924c78DFDbed187004a3407f`, EOracle
+  `0xa9E19f9442D5458ba2a3eB7A7697157eB61B3330`, ECrosschain
+  `0x819A798FD646d1E03500C968661865D277997712`, AMulticall
+  `0xd71ac95374462e9DEbAd80A3BCA615Fa541E3482`. Authority/factory wiring, the three multicall
+  selectors, and the five 1.4.0 ALighter selectors were registered by `scripts/lighter/setup_devnet.ts`;
+  retired order selectors and the historical `syncTransfer` selector resolve to zero. Tester pool
+  `0xDfd37B9CB3Fe398cff586e4eC94D4471e52ACF46` answers `VERSION() = "4.5.0"` and was upgraded
+  (`0xe69129c4d571d55de7d9b4bffd2b40a30c65cc2c061cd7ddc53d53ca4b57a61d`). Both live tests pass,
+  and the 10 fork tests pass at `LIGHTER_BLOCK = 426_300`.
 - **Devnet 1.3.0 redeployed (2026-11-30).** `LighterConstants.USDC` and the test fixtures use wUSDC
   `0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a`, verified through `READ_CORE(0x0004)`. Deployed:
   ExtensionsMap `0x15bd6b7d707ae6eF0745d2108471Ce3A1f81B0B7`, SmartPool
@@ -1257,7 +1288,7 @@ No extension/adapter storage (Rigoblock hard rule).
 | Suite          | File                                                                                                              | Status                                                                                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unit (offline) | `test/extensions/ALighterUnit.t.sol`, `test/libraries/LighterLib.t.sol`, `test/extensions/EAppsLighterUnit.t.sol` | 73 tests, run in CI (the EAppsLighter suite deploys the full pool offline so the extension is covered even without `LIGHTER_DEVNET_RPC_URL`)      |
-| Fork (devnet)  | `test/extensions/ALighterFork.t.sol` + `test/fixtures/LighterDeploymentFixture.sol`                               | **10 tests pass** at `LIGHTER_BLOCK = 580_000`; requires `LIGHTER_DEVNET_RPC_URL` — a missing or wrong-chain URL fails setUp loudly (never skips) |
+| Fork (devnet)  | `test/extensions/ALighterFork.t.sol` + `test/fixtures/LighterDeploymentFixture.sol`                               | **10 tests pass** at `LIGHTER_BLOCK = 426_300`; requires `LIGHTER_DEVNET_RPC_URL` — a missing or wrong-chain URL fails setUp loudly (never skips) |
 | Live (devnet)  | `test/extensions/ALighterLive.t.sol`                                                                              | **2 tests** against the live devnet RPC (no fork, no mocks); setUp asserts the endpoint chainid is 19529                                          |
 
 The live suite exists because READ_CORE (`0x6600…0000`) is a **native precompile with no code**
@@ -1300,8 +1331,8 @@ notice (the first devnet build was wiped wholesale mid-integration; a later buil
 state again at the same spec addresses).
 
 The fork suite validates chain wiring, storage effects, flow guards, NAV valuation (via the
-`EAppsLighter` branch of `getAppTokenBalances`), the NAV-loop purge, the absence of a settlement
-lock (minting works while a deposit is pending), and adapter calldata construction. Live precompile behavior is covered by the live suite above.
+`EAppsLighter` branch of `getAppTokenBalances`), the NAV-loop purge, the transfer lock lifecycle,
+and adapter calldata construction. Live precompile behavior is covered by the live suite above.
 
 **Devnet-reset hazard.** Predeploy code is chain state: when Lighter resets/redeploys the
 devnet, every predeploy address has no code until Lighter redeploys it, even at pinned blocks
@@ -1327,8 +1358,9 @@ errors, check `eth_getCode` on `0x6600…0001` at the pin and bump `LIGHTER_BLOC
       `purgeInactiveTokensAndApps`)
 - [x] Negative account value returned as-is (Hyperliquid parity): liability stays in NAV,
       non-empty list, app unpurgeable while negative
-- [x] Status-driven lock: pending transfers valued exactly, never locked; settled transfers
-      (undetectable EVM-side leg) lock mint/burn until the owner attests via syncTransfer
+- [x] Status-driven lock: transfers are valued exactly and mint/burn stay locked from request to
+      observed landing; the wallet-balance heuristic clears automatically, and cross-chain flows
+      retain their documented NAV-update exemption
 - [x] Reentrancy guard (transient) on all external-facing adapter methods
 - [x] Custom errors throughout
 - [x] `changePubKey` not exposed (phase 1) — see [API_KEYS.md](API_KEYS.md)
@@ -1336,7 +1368,7 @@ errors, check `eth_getCode` on `0x6600…0001` at the pin and bump `LIGHTER_BLOC
 ## Devnet vs stable addresses
 
 The docs state the `0x6600…` predeploy layout and chain ID are stable across devnet → public
-testnet → mainnet. The **devnet wUSDC address (`0x1084…BE1a`) and its asset index (3) are
+testnet → mainnet. The **devnet wUSDC address (`0x5336…d678`) and its asset index (3) are
 devnet-only** — like `HYPER_USDC`, it must be re-verified and updated when the next LighterEVM
 network launches, and the `LighterConstants` values carry a devnet-only comment saying so.
 

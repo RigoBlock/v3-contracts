@@ -12,7 +12,6 @@ interface ILighterCoreEntrypoint {
     function createOrder(
         uint48 accountIndex,
         uint16 marketIndex,
-        uint48 clientOrderIndex,
         uint8 orderType,
         uint8 timeInForce,
         uint64 orderExpiry,
@@ -23,8 +22,8 @@ interface ILighterCoreEntrypoint {
         uint32 triggerPrice
     ) external returns (uint64 reqId);
 
-    /// @notice Cancels an open order. `orderIndex` below 2^48 is treated as a clientOrderIndex.
-    function cancelOrder(uint48 accountIndex, uint64 orderIndex) external returns (uint64 reqId);
+    /// @notice Cancels an open order using the reqId returned by its createOrder write.
+    function cancelOrder(uint64 createReqId) external returns (uint64 reqId);
 
     /// @notice Cancels all open orders of the account.
     function cancelAllOrders(uint48 accountIndex) external returns (uint64 reqId);

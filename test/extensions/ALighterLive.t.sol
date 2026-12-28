@@ -25,8 +25,7 @@ import {IEApps} from "../../contracts/protocol/extensions/adapters/interfaces/IE
 ///  bracketed-price retry policy and the observed-skew fallback bound.
 contract ALighterLiveTest is Test {
     /// @notice A live funded Rigoblock pool on LighterEVM devnet (chain 19529) with a Core account.
-    ///  Re-created after the devnet 1.3.0 reset and funded with 100 wUSDC; 50 wUSDC was deposited
-    ///  to Core by scripts/lighter/setup_devnet.ts.
+    ///  Re-created after each devnet reset and funded by scripts/lighter/setup_devnet.ts.
     address internal constant TESTER_POOL = 0xDfd37B9CB3Fe398cff586e4eC94D4471e52ACF46;
 
     function setUp() public {

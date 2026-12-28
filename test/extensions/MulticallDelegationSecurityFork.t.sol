@@ -20,8 +20,10 @@ interface IMulticallSimple {
 }
 
 /// @title MulticallDelegationSecurityForkTest
-/// @notice Proves that delegating the AMulticall selectors to an agent does not escalate privileges.
-/// @dev The operator does NOT delegate multicall: the NAV shield simulates
+/// @notice Covers the official non-payable multicall delegation path and its owner-action boundaries.
+/// @dev Payable multicall delegation is privileged: delegatecall preserves msg.value for every
+///      inner call, so it must never be granted to an untrusted agent. The operator does NOT
+///      delegate multicall in production: the NAV shield simulates
 ///      multicall([tx, updateUnitaryValue]) via eth_call FROM THE VAULT OWNER (who always
 ///      passes the fallback write-mode gate), and no execution flow multicalls. These tests
 ///      are kept as executable documentation in case multicall delegation is ever

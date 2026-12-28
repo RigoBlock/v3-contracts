@@ -105,12 +105,10 @@ contract ALighter is IALighter, IMinimumVersion, ReentrancyGuardTransient {
 
     /// @inheritdoc ILighterCoreEntrypoint
     /// @notice Creates a perp order on LighterCore; the market is tracked automatically on first
-    ///  trade so it is always valued in NAV. Core rejects unsupported order types (e.g. TWAP,
-    ///  orderType 6) asynchronously with an error code on the reqId status.
+    ///  trade so it is always valued in NAV. Core rejects TWAP orders (orderType 6) immediately.
     function createOrder(
         uint48 accountIndex,
         uint16 marketIndex,
-        uint48 clientOrderIndex,
         uint8 orderType,
         uint8 timeInForce,
         uint64 orderExpiry,
@@ -126,7 +124,6 @@ contract ALighter is IALighter, IMinimumVersion, ReentrancyGuardTransient {
         reqId = ILighterCoreEntrypoint(LighterConstants.CORE_ENTRYPOINT).createOrder(
             _requireAccountIndex(),
             marketIndex,
-            clientOrderIndex,
             orderType,
             timeInForce,
             orderExpiry,
@@ -140,14 +137,8 @@ contract ALighter is IALighter, IMinimumVersion, ReentrancyGuardTransient {
     }
 
     /// @inheritdoc ILighterCoreEntrypoint
-    function cancelOrder(
-        uint48 accountIndex,
-        uint64 orderIndex
-    ) external override nonReentrant onlyDelegateCall returns (uint64 reqId) {
-        reqId = ILighterCoreEntrypoint(LighterConstants.CORE_ENTRYPOINT).cancelOrder(
-            _requireAccountIndex(),
-            orderIndex
-        );
+    function cancelOrder(uint64 createReqId) external override nonReentrant onlyDelegateCall returns (uint64 reqId) {
+        reqId = ILighterCoreEntrypoint(LighterConstants.CORE_ENTRYPOINT).cancelOrder(createReqId);
         emit OrderSent(reqId);
     }
 

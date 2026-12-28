@@ -187,7 +187,7 @@ The EIP-2929 warm/cold distinction resets per transaction. A delegated agent sen
 
 ## Security Notes
 
-1. **Delegation does NOT elevate privileges beyond owner-level**. A delegated agent can only call the specific adapter selectors it was granted; it cannot call other adapter methods, owner actions, or extension methods.
+1. **Delegation is selector-scoped at the fallback**. Other adapter selectors remain read-only, and core owner actions keep their direct `onlyOwner` checks. Public core actions and extensions retain their own authorization rules when reached through an authorized batching adapter.
 
 2. **Adapter write-access is gated in `MixinFallback`, not in adapter code**. Adapter contracts themselves do NOT check `msg.sender`; the fallback enforces the mode (delegatecall vs staticcall).
 
@@ -200,6 +200,10 @@ The EIP-2929 warm/cold distinction resets per transaction. A delegated agent sen
 6. **Delegations survive ownership transfer**. The delegation mapping is keyed by selector + address, not by owner identity. A malicious previous owner could install a delegation back-door before calling `setOwner`. The incoming owner MUST audit and clean up delegations on taking control — call `revokeAllDelegations` for every known agent address, or `revokeAllDelegationsForSelector` for each adapter selector, as part of the handover checklist. There is no automatic revocation on `setOwner`.
 
 7. **No privilege escalation via delegation**. Owner actions such as `updateDelegation`, `setOwner`, etc. are dispatched directly by the implementation's ABI, never through `MixinFallback`. A delegation to an owner-action selector has no effect; the call still hits `onlyOwner` and reverts.
+
+8. **Multicall delegation is a privileged configuration**. An agent authorized for an `AMulticall` selector can batch public core and extension entry points under its own identity, in addition to adapters. The official flow delegates only non-payable `multicall(bytes[])`. Never delegate either payable overload to an untrusted agent: self-delegatecall preserves the outer `msg.value` for every inner call, so an inner native mint cannot treat that value as a per-call budget. Grant payable multicall only to an agent trusted with native-base pool operations.
+
+   `AMulticall` must remain an **adapter**. Moving its selectors into `ExtensionsMap` would route every caller in write mode and remove the owner/delegation gate, exposing payable batched native mint to arbitrary callers. Agents do not need a multicall delegation to use their other permissions: they call their delegated target selectors directly. Owner-initiated batching and the NAV shield are the supported multicall flows.
 
 ---
 

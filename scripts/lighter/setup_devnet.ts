@@ -5,7 +5,7 @@ import { readArtifact } from "../../rocketh/artifacts.js";
 
 const CHAIN_ID = 19529;
 const DEPLOYMENTS = "deployments/lighterevm-devnet";
-const USDC = "0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a";
+const USDC = "0x53364C499376d259a9C4332255CBFaF3ea14d678";
 const LIGHTER_PERPS = 1n << 4n;
 
 function deployment(name: string) {
@@ -111,6 +111,15 @@ async function main() {
     );
   }
 
+  for (const selector of ["0x8a7da422", "0x736fd6b3", "0x4c42c739"]) {
+    const current = await authority.getApplicationAdapter(selector);
+    if (current === ethers.ZeroAddress) continue;
+    await send(
+      `remove retired method ${selector}`,
+      authority.removeMethod(selector, current, overrides),
+    );
+  }
+
   const proxyArtifact = await readArtifact("RigoblockPoolProxy");
   const salt = ethers.keccak256(
     ethers.AbiCoder.defaultAbiCoder().encode(
@@ -133,6 +142,17 @@ async function main() {
 
   const pool = at("SmartPool", poolAddress);
   console.log(`Pool VERSION: ${await pool.VERSION()}`);
+  const poolUpgrade = at("EUpgrade", poolAddress);
+  try {
+    await poolUpgrade.upgradeImplementation.staticCall();
+    await send(
+      "upgrade tester pool",
+      poolUpgrade.upgradeImplementation(overrides),
+    );
+  } catch (error) {
+    if (!String(error).includes("EUpgradeImplementationIsSameAsCurrent"))
+      throw error;
+  }
   const usdc = new ethers.Contract(
     USDC,
     [
