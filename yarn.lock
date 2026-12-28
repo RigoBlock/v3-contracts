@@ -719,13 +719,13 @@
     named-logs "^0.4.1"
     viem "^2.55.13"
 
-"@rocketh/signer@0.20.8":
-  version "0.20.8"
-  resolved "https://registry.yarnpkg.com/@rocketh/signer/-/signer-0.20.8.tgz#ce83dadb2c323a0633e4e8b325415b12ede2e52f"
-  integrity sha512-8wRqgCDDgTuR1VfJtpV0yp2X5LkOD2SORp9LKcV5Z8B8IilTZJNUcPT6idE3BCA0OWoklN346luXGqtdUzKv/w==
+"@rocketh/signer@0.20.9":
+  version "0.20.9"
+  resolved "https://registry.yarnpkg.com/@rocketh/signer/-/signer-0.20.9.tgz#b95b5dd926ccda491341f9bdbc623ea4e38a21dd"
+  integrity sha512-kSqzEzb/Noo4v71YEUjo6PAWXMLFWcECRmmWe0rh97+t7iAsBqV/X9Ovadk7n9EOWvdaTI7EbLyqPixe+ahKWg==
   dependencies:
     "@eip-1193/signer" "^0.4.0"
-    "@rocketh/core" "0.30.0"
+    "@rocketh/core" "0.31.0"
     eip-1193 "^0.7.1"
 
 "@rtsao/scc@^1.1.0":
