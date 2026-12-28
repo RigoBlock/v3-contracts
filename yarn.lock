@@ -680,12 +680,12 @@
     named-logs "^0.4.1"
     viem "^2.55.13"
 
-"@rocketh/deploy@0.22.9":
-  version "0.22.9"
-  resolved "https://registry.yarnpkg.com/@rocketh/deploy/-/deploy-0.22.9.tgz#226b895f25f0e65964b786a74c41da48c3f0ce76"
-  integrity sha512-j54tZm7G1MeN/pWy0oLVwqpafaL1BdsNoUDdQAt+sBFOC5F8Qti3kuj9AJl/eF82CViWLWM/TZXiBBl1zgQh1g==
+"@rocketh/deploy@0.22.10":
+  version "0.22.10"
+  resolved "https://registry.yarnpkg.com/@rocketh/deploy/-/deploy-0.22.10.tgz#ae8043fb6d8a4ca42634cac350bd83a808ea3026"
+  integrity sha512-/zsc4ATqNuWl8zzK6/2WYrcokS0f6FPs0Q/3ohO8KaqEIOOBvHKVj1cjFzUBsniGo3qJg7Wd+un3dy9SGM+New==
   dependencies:
-    "@rocketh/core" "0.30.0"
+    "@rocketh/core" "0.31.0"
     abitype "^1.3.0"
     eip-1193 "^0.7.1"
     named-logs "^0.4.1"
