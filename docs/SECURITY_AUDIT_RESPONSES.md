@@ -434,6 +434,31 @@ asserts `Defeated` — it fails against the seconds-mixed version. Documented as
 
 ---
 
+## Bug Bounty Finding 04 — Lighter wallet inflow cleared an unsettled transfer
+
+**Status**: Confirmed known limitation; the current specification is retained pending an explicit
+specification decision.
+
+**Finding**: `LighterLib._inFlightAdjustment` treats any wallet increase of at least the outstanding
+amount as the asynchronous Core withdrawal or deposit-refund delivery. An unrelated ERC-20 transfer
+can therefore delete the receivable and lift `NavLocked` before the real delivery, enabling a mint at
+an understated unitary value. The report's third-party-funded pool round trip demonstrates that the
+earlier rationale based only on self-funded inflows was incomplete.
+
+**Technical boundary**: Core transaction status confirms execution, not EVM delivery. Delivery and
+refund are separate exogenous transactions, and devnet 1.4.0 exposes no on-chain receipt that
+attributes a fungible ERC-20 credit to the originating request. Its typed `CoreReader` wraps the same
+12 reads and does not add a delivered flag. An exact automatic fix needs a request-attributed delivery
+signal from Lighter.
+
+Owner attestation would add a mandatory manual operation and change availability during outages;
+expanding the cross-chain lock would change the Across specification. Those are specification
+changes, not compatibility fixes, and must not be introduced without an explicit instruction. The
+current behavior and residual are documented in `docs/lighter/INTEGRATION.md`, including the pool-level
+extraction path and the cross-chain exemption.
+
+---
+
 ## Known Issues (do not report)
 
 The following behaviors are **known and accepted**. Reports describing them are classified as
@@ -529,6 +554,30 @@ precondition is a pool with non-positive NAV and no current deployed pool exposu
 assessment is in [Across Known Issues W23](./across/KNOWN_ISSUES.md#w23--sentinel-unitary-value-during-non-positive-nav-accepted-limitation-informational):
 accepted limitation, Informational, no bounty. Any future guard would be a specification change;
 do not merge this with K1's slippage-unprotected donation scenario.
+
+### K6. Payable multicall delegation and preserved `msg.value`
+
+**Claim**: an agent delegated a payable `AMulticall` overload can batch native mints, reuse the outer
+`msg.value` in every inner call, and extract pool funds.
+
+**Status**: known privileged-configuration behavior, Informational / out of scope. Exploitation
+requires the pool owner to delegate `multicall(uint256,bytes[])` or `multicall(bytes32,bytes[])` to
+the agent. The official flow delegates only non-payable `multicall(bytes[])`, whose external
+entrypoint rejects value. Do not delegate a payable multicall overload to an untrusted agent; see
+[Delegated Access](./DELEGATED_ACCESS.md#security-notes).
+
+`delegatecall` preserves the original caller and `msg.value` by EVM design. ETH enters the pool once,
+but every inner call observes the same value. This is general delegatecall-multicall semantics, not a
+Rigoblock-specific value-forwarding instruction: Uniswap v4's `Multicall_v4` is payable and its
+interface explicitly states that `msg.value` is passed to every subcall even after a previous subcall
+consumed ETH. Our two payable overloads and non-payable shared implementation follow Uniswap v3's
+`MulticallExtended`; an internal Solidity call to the non-payable implementation does not add an
+external-dispatch non-payability check. Making the base overload payable would widen the privileged
+configuration surface and is not a fix.
+
+The same mechanism does not bypass core owner actions: their direct `onlyOwner` checks still see the
+agent as `msg.sender`. The value-reuse scenario concerns native mint and requires the explicit
+payable-multicall delegation above.
 
 **Author**: GitHub Copilot (Claude Sonnet 4.5)
 **Date**: September 29, 2026

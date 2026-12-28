@@ -252,8 +252,8 @@ library Constants {
     /// @notice Wrapped HYPE on HyperEVM (canonical system contract).
     address internal constant HYPER_WHYPE = 0x5555555555555555555555555555555555555555;
 
-    /// @notice Bridged USDC (wUSDC) on LighterEVM devnet 1.3.0.
-    address internal constant LIGHTER_USDC = 0x10846f5B52bf7962FaBAC54EbBf981A03acdBE1a;
+    /// @notice Bridged USDC (wUSDC) on LighterEVM devnet 1.4.0.
+    address internal constant LIGHTER_USDC = 0x53364C499376d259a9C4332255CBFaF3ea14d678;
 
     /// @notice Uniswap V4 is not deployed on LighterEVM. Checked by the Lighter fixture,
     ///  mirroring the HyperEVM sentinels above.

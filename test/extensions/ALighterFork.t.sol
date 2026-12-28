@@ -259,11 +259,11 @@ contract ALighterForkTest is Test {
 
         // Spot markets are rejected outright.
         vm.expectRevert(IALighter.InvalidMarket.selector);
-        IALighter(pool).createOrder(0, 2048, 1, 0, 0, 0, 1, 100_00, true, false, 0);
+        IALighter(pool).createOrder(0, 2048, 0, 0, 0, 1, 100_00, true, false, 0);
 
         // A previously untracked perp market trades and is auto-tracked.
-        IALighter(pool).createOrder(0, 5, 1, 0, 0, 0, 1, 100_00, true, false, 0);
-        IALighter(pool).createOrder(0, MARKET_ID, 1, 0, 0, 0, 1, 100_00, true, false, 0);
+        IALighter(pool).createOrder(0, 5, 0, 0, 0, 1, 100_00, true, false, 0);
+        IALighter(pool).createOrder(0, MARKET_ID, 0, 0, 0, 1, 100_00, true, false, 0);
         vm.stopPrank();
 
         // The traded markets are tracked for NAV valuation without any explicit tracking call.
@@ -280,7 +280,7 @@ contract ALighterForkTest is Test {
         _mockAccountInfo(0);
         _mockCreateOrder();
         vm.startPrank(poolOwner);
-        IALighter(pool).createOrder(0, MARKET_ID, 1, 0, 0, 0, 1, 100_00, true, false, 0);
+        IALighter(pool).createOrder(0, MARKET_ID, 0, 0, 0, 1, 100_00, true, false, 0);
         vm.stopPrank();
 
         // 10 base units long, entry notional 10 * 100.0 = 1_000 USDC in Core USDC base units,

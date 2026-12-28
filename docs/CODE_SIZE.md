@@ -47,7 +47,7 @@ npx hardhat codesize --skipcompile true --contractname SmartPool
 ## Deployed bytecode sizes
 
 Production settings: optimizer 200 runs, no viaIR, evmVersion cancun.
-Limit: 24576 bytes per contract. Last measured: 2026-12-02 (GMX native refund and unvested-rebate NAV fixes: `EAppsArbitrum` 18 553, `AGmxV2` 15 752; `SmartPool` 24 328 unchanged). Previous: 2026-12-02 (GMX fallback-registry refresh and Uniswap hardening: `EAppsArbitrum` 19 597, `AGmxV2` 15 751, `AUniswapRouter` 13 063).
+Limit: 24576 bytes per contract. Last measured: 2026-12-28 (Lighter devnet 1.4.0 compatibility and multicall test-hook removal: `ALighter` 6 980, `AMulticall` 1 169; `SmartPool` 24 328 unchanged). Previous: 2026-12-02 (GMX native refund and unvested-rebate NAV fixes: `EAppsArbitrum` 18 553, `AGmxV2` 15 752).
 
 ### Implementation and factory
 
@@ -84,7 +84,7 @@ Limit: 24576 bytes per contract. Last measured: 2026-12-02 (GMX native refund an
 | AGmxV2          |        15752 |     8824 |     64.10% |
 | AUniswapRouter  |        13063 |    11513 |     53.15% |
 | AIntents        |        11466 |    13110 |     46.66% |
-| ALighter        |         7201 |    17375 |     29.30% |
+| ALighter        |         6980 |    17596 |     28.40% |
 | AHyperliquid    |         8091 |    16485 |     32.92% |
 | A0xRouter       |         4321 |    20255 |     17.58% |
 | AStaking        |         2151 |    22425 |      8.75% |

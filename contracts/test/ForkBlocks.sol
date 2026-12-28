@@ -39,9 +39,9 @@ library ForkBlocks {
     /// @notice HyperEVM block number for fork tests (2026-10, ~48.9M)
     uint256 internal constant HYPEREVM_BLOCK = 48_900_000;
 
-    /// @notice LighterEVM devnet block number for fork tests (2026-11-30, post devnet-1.3.0 reset).
+    /// @notice LighterEVM devnet block number for fork tests (2026-12-28, post devnet-1.4.0 reset).
     ///      Devnet state can be wiped entirely — after a wipe, bump to a block from after Lighter's
     ///      redeploy (see docs/lighter/INTEGRATION.md "Devnet-reset hazard"). The Lighter fork
     ///      tests fail loudly while LIGHTER_DEVNET_RPC_URL is unset.
-    uint256 internal constant LIGHTER_BLOCK = 580_000;
+    uint256 internal constant LIGHTER_BLOCK = 426_300;
 }

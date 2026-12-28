@@ -102,7 +102,6 @@ contract MockCoreEntrypoint {
 
     uint48 public lastAccountIndex;
     uint16 public lastMarketIndex;
-    uint48 public lastClientOrderIndex;
     uint8 public lastOrderType;
     uint8 public lastTimeInForce;
     uint64 public lastOrderExpiry;
@@ -111,12 +110,11 @@ contract MockCoreEntrypoint {
     bool public lastIsAsk;
     bool public lastReduceOnly;
     uint32 public lastTriggerPrice;
-    uint64 public lastCancelOrderIndex;
+    uint64 public lastCancelCreateReqId;
 
     function createOrder(
         uint48 accountIndex,
         uint16 marketIndex,
-        uint48 clientOrderIndex,
         uint8 orderType,
         uint8 timeInForce,
         uint64 orderExpiry,
@@ -128,7 +126,6 @@ contract MockCoreEntrypoint {
     ) external returns (uint64 reqId) {
         lastAccountIndex = accountIndex;
         lastMarketIndex = marketIndex;
-        lastClientOrderIndex = clientOrderIndex;
         lastOrderType = orderType;
         lastTimeInForce = timeInForce;
         lastOrderExpiry = orderExpiry;
@@ -140,9 +137,8 @@ contract MockCoreEntrypoint {
         reqId = ++reqIdCounter;
     }
 
-    function cancelOrder(uint48 accountIndex, uint64 orderIndex) external returns (uint64 reqId) {
-        lastAccountIndex = accountIndex;
-        lastCancelOrderIndex = orderIndex;
+    function cancelOrder(uint64 createReqId) external returns (uint64 reqId) {
+        lastCancelCreateReqId = createReqId;
         reqId = ++reqIdCounter;
     }
 
@@ -591,7 +587,7 @@ contract ALighterUnit is Test {
     function testCreateOrderRevertsForSpotMarket() public {
         vm.chainId(Constants.LIGHTEREVM_CHAIN_ID);
         vm.expectRevert(IALighter.InvalidMarket.selector);
-        IALighter(address(pool)).createOrder(0, 2048, 0, 0, 0, 0, 100, 500_0000, true, false, 0);
+        IALighter(address(pool)).createOrder(0, 2048, 0, 0, 0, 100, 500_0000, true, false, 0);
     }
 
     /// @notice Since devnet 1.2.0 any Core perp market can be traded: the on-chain
@@ -600,7 +596,7 @@ contract ALighterUnit is Test {
     function testCreateOrderTradesPreviouslyUntrackedMarket() public {
         vm.chainId(Constants.LIGHTEREVM_CHAIN_ID);
         _mockMarketInfo(5, _marketInfo(0, 0, 500_0000));
-        uint64 reqId = IALighter(address(pool)).createOrder(0, 5, 0, 0, 0, 0, 100, 500_0000, true, false, 0);
+        uint64 reqId = IALighter(address(pool)).createOrder(0, 5, 0, 0, 0, 100, 500_0000, true, false, 0);
         assertEq(reqId, 1);
 
         _useLibHarness();
@@ -613,7 +609,7 @@ contract ALighterUnit is Test {
         vm.chainId(Constants.LIGHTEREVM_CHAIN_ID);
         vm.mockCall(_readCore, abi.encodePacked(LighterLib._SELECTOR_MARKET_INFO, uint16(0)), _notFound());
         vm.expectRevert(LighterLib.LighterReadFailed.selector);
-        IALighter(address(pool)).createOrder(0, 0, 0, 0, 0, 0, 100, 500_0000, true, false, 0);
+        IALighter(address(pool)).createOrder(0, 0, 0, 0, 0, 100, 500_0000, true, false, 0);
     }
 
     /// @notice createOrder auto-tracks an untracked market so it is NAV-valued (silently; no
@@ -625,7 +621,7 @@ contract ALighterUnit is Test {
         vm.expectEmit(true, false, false, true, address(pool));
         emit IALighter.OrderSent(1);
 
-        uint64 reqId = IALighter(address(pool)).createOrder(0, 0, 42, 1, 2, 0, 100, 500_0000, true, false, 0);
+        uint64 reqId = IALighter(address(pool)).createOrder(0, 0, 1, 2, 0, 100, 500_0000, true, false, 0);
         assertEq(reqId, 1);
 
         _useLibHarness();
@@ -642,7 +638,7 @@ contract ALighterUnit is Test {
         _mockAccountInfo(address(pool), _accountInfo(1_000_000e6));
 
         // The order's market is tracked and an open position appears on it.
-        IALighter(address(pool)).createOrder(0, 0, 1, 0, 0, 0, 100, 500_0000, true, false, 0);
+        IALighter(address(pool)).createOrder(0, 0, 0, 0, 0, 100, 500_0000, true, false, 0);
         // 100 base units long; entry notional 100 * 50.0 = 5000 USDC = 5e9 (Core USDC base units).
         _mockPosition(address(pool), 0, _position(100_0000, 5_000_000_000, 0, 0));
 
@@ -664,13 +660,12 @@ contract ALighterUnit is Test {
         vm.expectEmit(true, false, false, true, address(pool));
         emit IALighter.OrderSent(1);
 
-        uint64 reqId = IALighter(address(pool)).createOrder(0, 0, 42, 1, 2, 0, 100, 500_0000, true, false, 0);
+        uint64 reqId = IALighter(address(pool)).createOrder(0, 0, 1, 2, 0, 100, 500_0000, true, false, 0);
         assertEq(reqId, 1);
 
         MockCoreEntrypoint entrypoint = MockCoreEntrypoint(_entrypoint);
         assertEq(entrypoint.lastAccountIndex(), 7);
         assertEq(entrypoint.lastMarketIndex(), 0);
-        assertEq(entrypoint.lastClientOrderIndex(), 42);
         assertEq(entrypoint.lastOrderType(), 1);
         assertEq(entrypoint.lastTimeInForce(), 2);
         assertEq(entrypoint.lastOrderExpiry(), 0);
@@ -687,12 +682,11 @@ contract ALighterUnit is Test {
         vm.expectEmit(true, false, false, true, address(pool));
         emit IALighter.OrderSent(1);
 
-        uint64 reqId = IALighter(address(pool)).cancelOrder(0, 123);
+        uint64 reqId = IALighter(address(pool)).cancelOrder(123);
         assertEq(reqId, 1);
 
         MockCoreEntrypoint entrypoint = MockCoreEntrypoint(_entrypoint);
-        assertEq(entrypoint.lastAccountIndex(), 7);
-        assertEq(entrypoint.lastCancelOrderIndex(), 123);
+        assertEq(entrypoint.lastCancelCreateReqId(), 123);
     }
 
     function testCancelAllOrdersForwardsToEntrypoint() public {
@@ -745,7 +739,7 @@ contract ALighterUnit is Test {
         _useAdapter();
         _mockMarketInfo(0, _marketInfo(0, 0, 500_0000));
         vm.expectRevert(LighterLib.MaxTrackedMarketsReached.selector);
-        IALighter(address(pool)).createOrder(0, 0, 42, 1, 2, 0, 100, 500_0000, true, false, 0);
+        IALighter(address(pool)).createOrder(0, 0, 1, 2, 0, 100, 500_0000, true, false, 0);
 
         _useLibHarness();
         LighterLibHarness harness = LighterLibHarness(address(pool));
@@ -768,7 +762,7 @@ contract ALighterUnit is Test {
 
         _useAdapter();
         _mockMarketInfo(0, _marketInfo(0, 0, 500_0000));
-        uint64 reqId = IALighter(address(pool)).createOrder(0, 0, 42, 1, 2, 0, 100, 500_0000, true, false, 0);
+        uint64 reqId = IALighter(address(pool)).createOrder(0, 0, 1, 2, 0, 100, 500_0000, true, false, 0);
         assertEq(reqId, 1);
 
         _useLibHarness();
@@ -969,7 +963,7 @@ contract ALighterUnit is Test {
     function testDirectCallToAdapterReverts() public {
         vm.chainId(Constants.LIGHTEREVM_CHAIN_ID);
         vm.expectRevert(IALighter.DirectCallNotAllowed.selector);
-        adapter.createOrder(0, 0, 0, 0, 0, 0, 100, 500_0000, true, false, 0);
+        adapter.createOrder(0, 0, 0, 0, 0, 100, 500_0000, true, false, 0);
     }
 }
 

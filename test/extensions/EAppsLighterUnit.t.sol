@@ -96,7 +96,6 @@ contract MockCoreEntrypoint {
     function createOrder(
         uint48 accountIndex,
         uint16 marketIndex,
-        uint48 clientOrderIndex,
         uint8 orderType,
         uint8 timeInForce,
         uint64 orderExpiry,
@@ -109,7 +108,7 @@ contract MockCoreEntrypoint {
         reqId = ++reqIdCounter;
     }
 
-    function cancelOrder(uint48 accountIndex, uint64 orderIndex) external returns (uint64 reqId) {
+    function cancelOrder(uint64 createReqId) external returns (uint64 reqId) {
         reqId = ++reqIdCounter;
     }
 
@@ -375,7 +374,7 @@ contract EAppsLighterUnitTest is Test {
         vm.prank(poolOwner);
         _mockMarketInfo(0, _marketInfo(500_000));
         _mockEvmAccountIndex(pool, 7);
-        IALighter(pool).createOrder(0, 0, 0, 0, 0, 0, 20_000, 500_000, false, false, 0);
+        IALighter(pool).createOrder(0, 0, 0, 0, 0, 20_000, 500_000, false, false, 0);
         assertEq(IEAppsLighter(pool).getLighterTrackedMarkets().length, 1);
 
         // The order is not visible in the parent Core snapshot yet. A permissionless evaluation
@@ -417,7 +416,7 @@ contract EAppsLighterUnitTest is Test {
         vm.startPrank(poolOwner);
         _mockMarketInfo(0, _marketInfo(600_000));
         _mockEvmAccountIndex(pool, 7);
-        IALighter(pool).createOrder(0, 0, 0, 0, 0, 0, 20_000, 600_000, false, false, 0);
+        IALighter(pool).createOrder(0, 0, 0, 0, 0, 20_000, 600_000, false, false, 0);
         vm.stopPrank();
 
         _mockAccountInfo(pool, _accountInfo(int128(uint128(deposit))));
@@ -450,7 +449,7 @@ contract EAppsLighterUnitTest is Test {
         marketInfo.fundingRatePrefixSum = 1_000_000;
         _mockMarketInfo(0, marketInfo);
         _mockEvmAccountIndex(pool, 7);
-        IALighter(pool).createOrder(0, 0, 0, 0, 0, 0, 20_000, 500_000, false, false, 0);
+        IALighter(pool).createOrder(0, 0, 0, 0, 0, 20_000, 500_000, false, false, 0);
         vm.stopPrank();
 
         _mockAccountInfo(pool, _accountInfo(int128(uint128(deposit))));
@@ -572,8 +571,8 @@ contract EAppsLighterUnitTest is Test {
         _mockMarketInfo(0, _marketInfo(500_000));
         _mockMarketInfo(2, _marketInfo(100_000));
         _mockEvmAccountIndex(pool, 7);
-        IALighter(pool).createOrder(0, 0, 0, 0, 0, 0, 20_000, 500_000, false, false, 0);
-        IALighter(pool).createOrder(0, 2, 0, 0, 0, 0, 30_000, 100_000, true, false, 0);
+        IALighter(pool).createOrder(0, 0, 0, 0, 0, 20_000, 500_000, false, false, 0);
+        IALighter(pool).createOrder(0, 2, 0, 0, 0, 30_000, 100_000, true, false, 0);
         vm.stopPrank();
 
         uint16[] memory marketIds = IEAppsLighter(pool).getLighterTrackedMarkets();

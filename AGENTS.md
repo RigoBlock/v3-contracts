@@ -24,6 +24,7 @@ Quick reference guide for AI agents working with Rigoblock v3-contracts.
 11. **ALWAYS RUN TESTS**: After ANY modification to .sol files or test files, IMMEDIATELY run tests to verify they pass
 12. **CODE SIZE**: After ANY change that can alter deployed bytecode (including library edits — libraries compile into every importer), measure the affected contracts' deployed size with the production settings (optimizer 200 runs, no viaIR) via `npx hardhat codesize --skipcompile true`, and update the table in `docs/CODE_SIZE.md` in the same PR. Never merge a contract at or above the 24576-byte limit. `SmartPool` has <300 bytes of headroom — flag any PR that shrinks it further.
 13. **NEVER push directly to `development` (or any default branch).** Commits reach `development` ONLY via a pull request, so CI (tests, security checks, coverage) always runs. See [docs/BRANCH_WORKFLOW.md](./docs/BRANCH_WORKFLOW.md) for the safe Git workflow.
+14. **NEVER change the protocol specification without explicit user instruction.** Specification changes include adding required operator/manual steps, changing lock scope or settlement behavior, altering cross-chain availability, changing access-control boundaries, or trading availability for a different security model. If a sound fix requires one, stop at analysis and present the trade-offs for an explicit decision. Compatibility fixes, test corrections, and documentation that describes existing behavior must preserve the specification.
 
 ## AI Agent Limitations (CRITICAL)
 
